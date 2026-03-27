@@ -27,7 +27,10 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. User sees a descriptive error message when requesting a tech not detected in the repo (not a panic, not silence)
   4. Running `opsfetch ansible --json` outputs JSON and `opsfetch ansible --minimal` renders single-column — existing flags compose correctly
   5. Each of the 7 technologies displays a recognizable ASCII art logo in brand colors by default, and without color when NO_COLOR is set
-**Plans**: TBD
+**Plans:** 2 plans
+Plans:
+- [ ] 01-01-PLAN.md — CLI dispatch refactor, scanner extension, and ASCII art logos
+- [ ] 01-02-PLAN.md — Display builders, color enum extension, and visual verification
 **UI hint**: yes
 
 ### Phase 2: Tech Stats
@@ -49,5 +52,5 @@ Phases execute in numeric order: 1 → 2
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. CLI & Art | 0/TBD | Not started | - |
+| 1. CLI & Art | 0/2 | Planned | - |
 | 2. Tech Stats | 0/TBD | Not started | - |
