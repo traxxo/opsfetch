@@ -21,15 +21,15 @@ Instant, beautiful visibility into what technologies a GitOps repo uses — at a
 - ✓ `--no-k8s` flag to skip live cluster queries — existing
 - ✓ LOC counting with colored bar chart — existing
 - ✓ Git info (branch, last commit, repo size) — existing
+- ✓ Per-technology focused view via positional arg (`opsfetch <tech>`) — Validated in Phase 1: CLI & Art
+- ✓ ASCII art logos for each supported technology (hardcoded, colored) — Validated in Phase 1: CLI & Art
+- ✓ Technology aliases (k8s, tf, gha, etc.) — Validated in Phase 1: CLI & Art
+- ✓ Error when requested tech not detected in repo — Validated in Phase 1: CLI & Art
+- ✓ Tech mode composes with existing flags (--json, --minimal) — Validated in Phase 1: CLI & Art
 
 ### Active
 
-- [ ] Per-technology focused view via positional arg (`opsfetch <tech>`)
-- [ ] ASCII art logos for each supported technology (hardcoded, colored)
 - [ ] Aggregated file-based stats per technology
-- [ ] Technology aliases (k8s, tf, gha, etc.)
-- [ ] Error when requested tech not detected in repo
-- [ ] Tech mode composes with existing flags (--json, --minimal)
 - [ ] File-only scanning in tech mode (no live k8s queries)
 
 ### Out of Scope
@@ -42,7 +42,7 @@ Instant, beautiful visibility into what technologies a GitOps repo uses — at a
 ## Context
 
 - Brownfield project with ~2225 lines of Rust across 22 source files
-- Architecture already supports focused scanning: `SubCommand` enum, `FocusedResult`, `display_sub.rs`, `art.rs` exist
+- Architecture supports focused scanning: `TechKind` enum, `FocusedResult` (7 variants), `display_sub.rs`, `art.rs` with 7 colored logos
 - Current collectors: k8s, terraform, ansible, github-actions, docker, flux/argocd, git
 - Inspired by neofetch (system info) and onefetch (git repo info)
 - Each collector returns its own `*Info` struct, all `#[derive(Serialize, Default)]`
@@ -57,10 +57,10 @@ Instant, beautiful visibility into what technologies a GitOps repo uses — at a
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Hardcoded ASCII logos | Simpler than external files, no runtime dependency on assets | — Pending |
+| Hardcoded ASCII logos | Simpler than external files, no runtime dependency on assets | Validated Phase 1 |
 | File-only in tech mode | Keeps tech mode fast, offline, no cluster access needed | — Pending |
-| Positional arg (not subcommand) | Simpler UX: `opsfetch ansible` not `opsfetch show ansible` | — Pending |
-| Colored logos by default | Matches neofetch style, respects NO_COLOR | — Pending |
+| Positional arg (not subcommand) | Simpler UX: `opsfetch ansible` not `opsfetch show ansible` | Validated Phase 1 |
+| Colored logos by default | Matches neofetch style, respects NO_COLOR | Validated Phase 1 |
 
 ## Evolution
 
@@ -80,4 +80,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-03-27 after initialization*
+*Last updated: 2026-03-27 after Phase 1 completion*
