@@ -24,14 +24,14 @@ Requirements for per-technology focused view. Each maps to roadmap phases.
 
 ### Stats
 
-- [ ] **STAT-01**: Kubernetes shows manifest counts, resource types, namespace count from files
-- [ ] **STAT-02**: Terraform shows .tf file count, provider names, module count
-- [ ] **STAT-03**: Ansible shows role count, playbook count, task file count
+- [x] **STAT-01**: Kubernetes shows manifest counts, resource types, namespace count from files
+- [x] **STAT-02**: Terraform shows .tf file count, provider names, module count
+- [x] **STAT-03**: Ansible shows role count, playbook count, task file count
 - [ ] **STAT-04**: GitHub Actions shows workflow count, workflow names, CodeQL/secret scanning presence
 - [ ] **STAT-05**: Docker shows Dockerfile count, base images, compose file presence
 - [ ] **STAT-06**: Flux/ArgoCD shows resource counts by kind, Helm chart count
-- [ ] **STAT-07**: Git shows branch, last commit, repo size, commit count
-- [ ] **STAT-08**: Tech mode uses file-only scanning (no live k8s queries)
+- [x] **STAT-07**: Git shows branch, last commit, repo size, commit count
+- [x] **STAT-08**: Tech mode uses file-only scanning (no live k8s queries)
 
 ## v2 Requirements
 
@@ -69,14 +69,14 @@ Which phases cover which requirements. Updated during roadmap creation.
 | ART-02 | Phase 1 | Pending |
 | ART-03 | Phase 1 | Pending |
 | ART-04 | Phase 1 | Pending |
-| STAT-01 | Phase 2 | Pending |
-| STAT-02 | Phase 2 | Pending |
-| STAT-03 | Phase 2 | Pending |
+| STAT-01 | Phase 2 | Complete |
+| STAT-02 | Phase 2 | Complete |
+| STAT-03 | Phase 2 | Complete |
 | STAT-04 | Phase 2 | Pending |
 | STAT-05 | Phase 2 | Pending |
 | STAT-06 | Phase 2 | Pending |
-| STAT-07 | Phase 2 | Pending |
-| STAT-08 | Phase 2 | Pending |
+| STAT-07 | Phase 2 | Complete |
+| STAT-08 | Phase 2 | Complete |
 
 **Coverage:**
 - v1 requirements: 17 total
