@@ -26,11 +26,12 @@ Instant, beautiful visibility into what technologies a GitOps repo uses — at a
 - ✓ Technology aliases (k8s, tf, gha, etc.) — Validated in Phase 1: CLI & Art
 - ✓ Error when requested tech not detected in repo — Validated in Phase 1: CLI & Art
 - ✓ Tech mode composes with existing flags (--json, --minimal) — Validated in Phase 1: CLI & Art
+- ✓ Aggregated file-based stats per technology — Validated in Phase 2: Tech Stats
+- ✓ File-only scanning in tech mode (no live k8s queries) — Validated in Phase 2: Tech Stats
 
 ### Active
 
-- [ ] Aggregated file-based stats per technology
-- [ ] File-only scanning in tech mode (no live k8s queries)
+None — all milestone requirements validated.
 
 ### Out of Scope
 
@@ -42,7 +43,7 @@ Instant, beautiful visibility into what technologies a GitOps repo uses — at a
 ## Context
 
 - Brownfield project with ~2225 lines of Rust across 22 source files
-- Architecture supports focused scanning: `TechKind` enum, `FocusedResult` (7 variants), `display_sub.rs`, `art.rs` with 7 colored logos
+- Architecture supports focused scanning: `TechKind` enum, `FocusedResult` (7 variants), `display_sub.rs` with enriched stat builders, `art.rs` with 7 colored logos
 - Current collectors: k8s, terraform, ansible, github-actions, docker, flux/argocd, git
 - Inspired by neofetch (system info) and onefetch (git repo info)
 - Each collector returns its own `*Info` struct, all `#[derive(Serialize, Default)]`
@@ -58,7 +59,7 @@ Instant, beautiful visibility into what technologies a GitOps repo uses — at a
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
 | Hardcoded ASCII logos | Simpler than external files, no runtime dependency on assets | Validated Phase 1 |
-| File-only in tech mode | Keeps tech mode fast, offline, no cluster access needed | — Pending |
+| File-only in tech mode | Keeps tech mode fast, offline, no cluster access needed | Validated Phase 2 |
 | Positional arg (not subcommand) | Simpler UX: `opsfetch ansible` not `opsfetch show ansible` | Validated Phase 1 |
 | Colored logos by default | Matches neofetch style, respects NO_COLOR | Validated Phase 1 |
 
@@ -80,4 +81,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-03-27 after Phase 1 completion*
+*Last updated: 2026-03-27 after Phase 2 completion*
