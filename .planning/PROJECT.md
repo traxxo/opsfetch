@@ -42,7 +42,7 @@ None — all milestone requirements validated.
 
 ## Context
 
-- Brownfield project with ~2225 lines of Rust across 22 source files
+- Shipped v1.0 with ~2594 lines of Rust across 22 source files
 - Architecture supports focused scanning: `TechKind` enum, `FocusedResult` (7 variants), `display_sub.rs` with enriched stat builders, `art.rs` with 7 colored logos
 - Current collectors: k8s, terraform, ansible, github-actions, docker, flux/argocd, git
 - Inspired by neofetch (system info) and onefetch (git repo info)
@@ -81,4 +81,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-03-27 after Phase 2 completion*
+*Last updated: 2026-03-27 after v1.0 milestone*
