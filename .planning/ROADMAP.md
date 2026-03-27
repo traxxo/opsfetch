@@ -43,7 +43,10 @@ Plans:
   3. `opsfetch ansible` shows role count, playbook count, and task file count
   4. `opsfetch gha` shows workflow count, workflow names, and CodeQL/secret scanning presence
   5. `opsfetch docker`, `opsfetch flux`, and `opsfetch git` each show their respective stats as defined in STAT-05 through STAT-07
-**Plans**: TBD
+**Plans:** 2 plans
+Plans:
+- [ ] 02-01-PLAN.md — Collector enhancements (module_count, task_file_count, commit_count) and K8s file-mode switch
+- [ ] 02-02-PLAN.md — Display builder rewrites with enriched structured stats for all 7 views
 
 ## Progress
 
@@ -53,4 +56,4 @@ Phases execute in numeric order: 1 → 2
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. CLI & Art | 2/2 | Complete   | 2026-03-27 |
-| 2. Tech Stats | 0/TBD | Not started | - |
+| 2. Tech Stats | 0/2 | Not started | - |
