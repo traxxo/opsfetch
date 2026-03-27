@@ -13,7 +13,7 @@ Two phases deliver the per-technology focused view feature. Phase 1 wires the CL
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: CLI & Art** - Wire `opsfetch <tech>` dispatch, aliases, error handling, flag composition, and all 7 ASCII art logos with side-by-side layout (completed 2026-03-27)
-- [ ] **Phase 2: Tech Stats** - Implement file-based stat collection for all 7 technologies so each focused view shows real data
+- [x] **Phase 2: Tech Stats** - Implement file-based stat collection for all 7 technologies so each focused view shows real data (completed 2026-03-27)
 
 ## Phase Details
 
@@ -43,10 +43,10 @@ Plans:
   3. `opsfetch ansible` shows role count, playbook count, and task file count
   4. `opsfetch gha` shows workflow count, workflow names, and CodeQL/secret scanning presence
   5. `opsfetch docker`, `opsfetch flux`, and `opsfetch git` each show their respective stats as defined in STAT-05 through STAT-07
-**Plans:** 1/2 plans executed
+**Plans:** 2/2 plans complete
 Plans:
 - [x] 02-01-PLAN.md — Collector enhancements (module_count, task_file_count, commit_count) and K8s file-mode switch
-- [ ] 02-02-PLAN.md — Display builder rewrites with enriched structured stats for all 7 views
+- [x] 02-02-PLAN.md — Display builder rewrites with enriched structured stats for all 7 views
 
 ## Progress
 
@@ -56,4 +56,4 @@ Phases execute in numeric order: 1 → 2
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. CLI & Art | 2/2 | Complete   | 2026-03-27 |
-| 2. Tech Stats | 1/2 | In Progress|  |
+| 2. Tech Stats | 2/2 | Complete   | 2026-03-27 |
