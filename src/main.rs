@@ -3,7 +3,6 @@ mod config;
 mod config_file;
 mod display;
 mod display_sub;
-mod error;
 mod scanner;
 
 mod k8s;

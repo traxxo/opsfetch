@@ -230,6 +230,7 @@ fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
 // ── Colour helpers ────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 pub(crate) enum C { Blue, Purple, Cyan, Green, White, Red, Orange }
 
 pub(crate) fn hdr(title: &str, uc: bool, c: C) -> String {
