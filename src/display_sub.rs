@@ -26,50 +26,19 @@ fn build_focused_info(result: &FocusedResult, uc: bool) -> Vec<String> {
 
 // ── Kubernetes ────────────────────────────────────────────────────────────────
 
-fn build_k8s_detail(k8s: &Option<crate::k8s::K8sInfo>, uc: bool) -> Vec<String> {
+fn build_k8s_detail(k8s: &crate::k8s::K8sManifestInfo, uc: bool) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     v.push(hdr("Kubernetes", uc, C::Blue));
 
-    let Some(k8s) = k8s else {
+    let total: usize = k8s.resource_counts.values().sum();
+    if total == 0 && k8s.namespaces.is_empty() {
         v.push(dim_line("  Not detected in this repository", uc));
-        v.push(dim_line("  Tip: opsfetch checks for a live Kubernetes cluster connection", uc));
+        v.push(dim_line("  Tip: opsfetch looks for Kubernetes YAML manifests", uc));
         return v;
-    };
-
-    if let Some(ctx) = &k8s.context {
-        v.push(kv("  Context", ctx, uc, C::Blue));
-    }
-    if let Some(url) = &k8s.cluster_url {
-        v.push(kv("  Cluster", url, uc, C::Blue));
     }
 
-    if !k8s.node_statuses.is_empty() {
-        v.push(String::new());
-        v.push(hdr("  Nodes", uc, C::Blue));
-        for node in &k8s.node_statuses {
-            let status = if node.ready { "Ready" } else { "NotReady" };
-            v.push(kv(&format!("    {}", node.name), status, uc, C::Blue));
-        }
-    }
-
-    if !k8s.crashloop_pods.is_empty() {
-        v.push(String::new());
-        v.push(hdr("  CrashLoopBackOff", uc, C::Blue));
-        for pod in &k8s.crashloop_pods {
-            v.push(dim_line(&format!("    {}", pod), uc));
-        }
-    }
-
-    if !k8s.pending_pods.is_empty() {
-        v.push(String::new());
-        v.push(hdr("  Pending", uc, C::Blue));
-        for pod in &k8s.pending_pods {
-            v.push(dim_line(&format!("    {}", pod), uc));
-        }
-    }
-
-    v.push(String::new());
-    v.push(dim_line(&format!("  {} node(s) total", k8s.node_statuses.len()), uc));
+    v.push(kv("  Manifests", &total.to_string(), uc, C::Blue));
+    v.push(kv("  Namespaces", &k8s.namespaces.len().to_string(), uc, C::Blue));
     v
 }
 

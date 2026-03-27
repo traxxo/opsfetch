@@ -30,7 +30,7 @@ pub struct ScanResult {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", content = "data")]
 pub enum FocusedResult {
-    K8s(Option<K8sInfo>),
+    K8s(K8sManifestInfo),
     Ansible(Option<AnsibleInfo>),
     GitOps(GitOpsInfo),
     GithubActions(CicdInfo),
@@ -39,11 +39,11 @@ pub enum FocusedResult {
     Git(GitInfo),
 }
 
-pub async fn scan_k8s(_cli: &Cli) -> FocusedResult {
-    let info = tokio::spawn(crate::k8s::collect())
+pub async fn scan_k8s(cli: &Cli) -> FocusedResult {
+    let path = Arc::new(cli.path.clone());
+    let info = tokio::task::spawn_blocking(move || crate::k8s::collect_manifests(&path))
         .await
-        .ok()
-        .and_then(|r| r.ok());
+        .unwrap_or_default();
     FocusedResult::K8s(info)
 }
 
