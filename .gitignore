@@ -24,3 +24,7 @@
 
 # OS
 thumbs.db
+
+# Claude Code / planning
+.claude/
+.planning/
