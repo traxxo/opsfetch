@@ -1,17 +1,13 @@
 use crate::{
-    display::{dim_line, hdr, kv, render_with_logo, C, RenderOpts},
+    art::Logo,
+    display::{dim_line, format_cores, format_kib, format_memory, hdr, kv, render_with_logo, C, RenderOpts},
     scanner::FocusedResult,
 };
 
-const MIN_COLS_FOR_LOGO: u16 = 90;
-
 const LIST_CAP: usize = 8;
 
-pub fn render_focused(result: &FocusedResult, logo: &[&str], opts: &RenderOpts) {
-    let use_color = !opts.no_color && std::env::var("NO_COLOR").is_err();
-    let minimal   = opts.minimal || crate::terminal_width() < MIN_COLS_FOR_LOGO;
-    let info      = build_focused_info(result, use_color);
-    render_with_logo(logo, &info, minimal, use_color);
+pub fn render_focused(result: &FocusedResult, logo: &Logo, opts: &RenderOpts) -> String {
+    render_with_logo(logo, &build_focused_info(result, opts.color), opts)
 }
 
 fn build_focused_info(result: &FocusedResult, uc: bool) -> Vec<String> {
@@ -59,7 +55,7 @@ fn build_k8s_detail(k8s: &crate::k8s::K8sManifestInfo, uc: bool) -> Vec<String> 
     v.push(kv("  Total Manifests", &total.to_string(), uc, C::Blue));
 
     let mut sorted: Vec<(&String, &usize)> = k8s.resource_counts.iter().collect();
-    sorted.sort_by(|a, b| b.1.cmp(a.1));
+    sorted.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
     let show_kinds = sorted.len().min(6);
     for (kind, count) in &sorted[..show_kinds] {
         v.push(kv(&format!("    {}", kind), &count.to_string(), uc, C::Blue));
@@ -83,16 +79,11 @@ fn build_k8s_detail(k8s: &crate::k8s::K8sManifestInfo, uc: bool) -> Vec<String> 
         v.push(String::new());
         v.push(hdr("  Requests", uc, C::Blue));
         if k8s.total_cpu_millicores > 0 {
-            let cores = format!("{:.1} cores", k8s.total_cpu_millicores as f64 / 1000.0);
+            let cores = format!("{} cores", format_cores(k8s.total_cpu_millicores));
             v.push(kv("    CPU", &cores, uc, C::Blue));
         }
         if k8s.total_memory_mib > 0 {
-            let mem = if k8s.total_memory_mib >= 1024 {
-                format!("{:.1} GiB", k8s.total_memory_mib as f64 / 1024.0)
-            } else {
-                format!("{} MiB", k8s.total_memory_mib)
-            };
-            v.push(kv("    Memory", &mem, uc, C::Blue));
+            v.push(kv("    Memory", &format_memory(k8s.total_memory_mib), uc, C::Blue));
         }
     }
 
@@ -101,18 +92,13 @@ fn build_k8s_detail(k8s: &crate::k8s::K8sManifestInfo, uc: bool) -> Vec<String> 
         v.push(String::new());
         v.push(hdr("  Storage", uc, C::Blue));
         v.push(kv("    PVCs", &k8s.pvc_count.to_string(), uc, C::Blue));
-        let total_pvc = if k8s.total_pvc_mib >= 1024 {
-            format!("{:.1} GiB", k8s.total_pvc_mib as f64 / 1024.0)
-        } else {
-            format!("{} MiB", k8s.total_pvc_mib)
-        };
-        v.push(kv("    Total", &total_pvc, uc, C::Blue));
+        v.push(kv("    Total", &format_memory(k8s.total_pvc_mib), uc, C::Blue));
     }
 
     // -- CRDs -- (only if non-empty)
     if !k8s.crds.is_empty() {
         v.push(String::new());
-        v.push(hdr(&format!("  CRDs ({})", k8s.crds.len()), uc, C::Blue));
+        v.push(hdr(&format!("  Custom Kinds ({})", k8s.crds.len()), uc, C::Blue));
         let crd_list: Vec<String> = k8s.crds.iter().cloned().collect();
         for line in capped_list(&crd_list, uc) {
             v.push(line);
@@ -229,7 +215,7 @@ fn build_terraform_detail(terraform: &Option<crate::iac::TerraformInfo>, uc: boo
 
     let Some(tf) = terraform else {
         v.push(dim_line("  Not detected in this repository", uc));
-        v.push(dim_line("  Tip: opsfetch looks for .tf files in terraform/ directories", uc));
+        v.push(dim_line("  Tip: opsfetch looks for .tf files", uc));
         return v;
     };
 
@@ -259,7 +245,7 @@ fn build_docker_detail(container: &crate::container::ContainerInfo, uc: bool) ->
     let mut v: Vec<String> = Vec::new();
     v.push(hdr("Docker", uc, C::Cyan));
 
-    if container.base_images.is_empty() && !container.has_compose {
+    if container.dockerfile_count == 0 && !container.has_compose {
         v.push(dim_line("  Not detected in this repository", uc));
         v.push(dim_line("  Tip: opsfetch looks for Dockerfiles and docker-compose files", uc));
         return v;
@@ -268,15 +254,15 @@ fn build_docker_detail(container: &crate::container::ContainerInfo, uc: bool) ->
     // -- Overview --
     v.push(String::new());
     v.push(hdr("  Overview", uc, C::Cyan));
-    v.push(kv("    Dockerfiles", &container.base_images.len().to_string(), uc, C::Cyan));
+    v.push(kv("    Dockerfiles", &container.dockerfile_count.to_string(), uc, C::Cyan));
     v.push(kv(
         "    Compose",
         if container.has_compose { "detected" } else { "not found" },
         uc,
         C::Cyan,
     ));
-    if container.has_compose && container.total_image_count > 0 {
-        v.push(kv("    Compose Images", &container.total_image_count.to_string(), uc, C::Cyan));
+    if container.has_compose {
+        v.push(kv("    Compose Images", &container.compose_image_count.to_string(), uc, C::Cyan));
     }
 
     // -- Base Images (deduplicated) --
@@ -313,11 +299,7 @@ fn build_git_detail(git: &crate::git::GitInfo, uc: bool) -> Vec<String> {
         v.push(kv("  Last Commit", commit, uc, C::Orange));
     }
     if let Some(kb) = git.repo_size_kb {
-        if kb >= 1024 {
-            v.push(kv("  Size", &format!("{:.1} MB", kb as f64 / 1024.0), uc, C::Orange));
-        } else {
-            v.push(kv("  Size", &format!("{} KB", kb), uc, C::Orange));
-        }
+        v.push(kv("  Size", &format_kib(kb), uc, C::Orange));
     }
     if let Some(count) = git.commit_count {
         v.push(kv("  Commits", &count.to_string(), uc, C::Orange));

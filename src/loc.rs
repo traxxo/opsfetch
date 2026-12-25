@@ -1,4 +1,4 @@
-use ignore::WalkBuilder;
+use crate::walk::RepoFile;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -46,15 +46,15 @@ impl ToolKind {
 
     fn color(self) -> (u8, u8, u8) {
         match self {
-            // Official brand / logo colours
-            Self::Terraform     => (123,  66, 188),  // HashiCorp purple
-            Self::Ansible       => (238,   0,   0),  // Ansible red
-            Self::Docker        => ( 36, 150, 237),  // Docker blue
-            Self::GitHubActions => ( 32, 136, 255),  // Actions blue
-            Self::Kubernetes    => ( 50, 108, 229),  // K8s blue
-            Self::Helm          => ( 15,  22, 137),  // Helm navy
-            Self::Shell         => ( 78, 170,  37),  // Bash green
-            Self::Python        => ( 55, 118, 171),  // Python blue
+            // Close to the brand colours, but easy to tell apart
+            Self::Terraform     => (144,  97, 232),  // Terraform purple
+            Self::Ansible       => (238,  50,  50),  // Ansible red
+            Self::Docker        => ( 45, 190, 230),  // Docker cyan
+            Self::GitHubActions => ( 63, 185,  80),  // Actions green
+            Self::Kubernetes    => ( 50, 108, 229),  // Kubernetes blue
+            Self::Helm          => (240, 130,  60),  // orange, the Helm navy is unreadable on black
+            Self::Shell         => (160, 210,  90),  // light green
+            Self::Python        => (255, 212,  59),  // Python yellow
             Self::Yaml          => (136, 136, 136),  // neutral grey
         }
     }
@@ -63,19 +63,9 @@ impl ToolKind {
 pub fn collect(root: &Path) -> LocInfo {
     let mut counts: HashMap<ToolKind, usize> = HashMap::new();
 
-    let walker = WalkBuilder::new(root)
-        .hidden(false)
-        .git_ignore(true)
-        .follow_links(false)
-        .build();
-
-    for entry in walker.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(kind) = categorize(path) else { continue };
-        let loc = count_non_blank_lines(path);
+    for file in crate::walk::files(root) {
+        let Some(kind) = categorize(&file) else { continue };
+        let loc = count_non_blank_lines(&file.path);
         if loc > 0 {
             *counts.entry(kind).or_insert(0) += loc;
         }
@@ -87,41 +77,28 @@ pub fn collect(root: &Path) -> LocInfo {
         .map(|(kind, loc)| LocCategory { name: kind.name(), loc, color: kind.color() })
         .collect();
 
-    // Sort largest first for the bar
-    categories.sort_by(|a, b| b.loc.cmp(&a.loc));
+    // Largest first for the bar, by name where equal
+    categories.sort_by_key(|c| (std::cmp::Reverse(c.loc), c.name));
 
     LocInfo { categories, total_loc }
 }
 
 /// Assign a file to a tool category.
 /// Returns None for files we don't track (Rust source, Markdown, etc.).
-fn categorize(path: &Path) -> Option<ToolKind> {
-    let file_name = path.file_name()?.to_str()?;
-    let ext       = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let path_str  = path.to_string_lossy();
+fn categorize(file: &RepoFile) -> Option<ToolKind> {
+    let path      = file.path.as_path();
+    let file_name = file.name.as_str();
+    let ext       = file.ext.as_str();
+    // Only folders inside the repository count, not where it lies on disk
+    let path_str  = format!("/{}", file.rel);
 
     // ── GitHub Actions ─────────────────────────────────────────────────────
-    if (path_str.contains("/.github/workflows/") || path_str.contains("\\.github\\workflows\\"))
-        && (ext == "yml" || ext == "yaml")
-    {
+    if path_str.contains("/.github/workflows/") && file.is_yaml() {
         return Some(ToolKind::GitHubActions);
     }
 
-    // ── Dockerfile ─────────────────────────────────────────────────────────
-    if file_name == "Dockerfile"
-        || file_name.starts_with("Dockerfile.")
-        || file_name.starts_with("dockerfile")
-    {
-        return Some(ToolKind::Docker);
-    }
-
-    // ── Docker Compose ─────────────────────────────────────────────────────
-    if file_name == "docker-compose.yml"
-        || file_name == "docker-compose.yaml"
-        || file_name == "compose.yml"
-        || file_name == "compose.yaml"
-        || file_name.starts_with("docker-compose.")
-    {
+    // ── Docker ─────────────────────────────────────────────────────────────
+    if file.is_dockerfile() || file.is_compose() {
         return Some(ToolKind::Docker);
     }
 
@@ -181,12 +158,10 @@ fn categorize(path: &Path) -> Option<ToolKind> {
     }
 
     // ── YAML / Kubernetes ───────────────────────────────────────────────────
-    // For remaining YAML, peek content: if it has apiVersion: → Kubernetes
-    if ext == "yml" || ext == "yaml" {
-        if is_kubernetes_manifest(path) {
-            return Some(ToolKind::Kubernetes);
-        }
-        return Some(ToolKind::Yaml);
+    // Remaining YAML is Kubernetes if it holds at least one resource
+    if file.is_yaml() {
+        let is_k8s = file.read().is_some_and(|c| !crate::manifest::resources(&c).is_empty());
+        return Some(if is_k8s { ToolKind::Kubernetes } else { ToolKind::Yaml });
     }
 
     None
@@ -202,26 +177,6 @@ fn templates_parent(path: &Path) -> Option<std::path::PathBuf> {
         buf.push(component);
     }
     None
-}
-
-/// Peek the first 30 lines for `apiVersion:` — the clearest Kubernetes signal.
-fn is_kubernetes_manifest(path: &Path) -> bool {
-    let Ok(content) = std::fs::read_to_string(path) else { return false };
-    let mut has_api_version = false;
-    let mut has_kind = false;
-    for line in content.lines().take(30) {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("apiVersion:") {
-            has_api_version = true;
-        }
-        if trimmed.starts_with("kind:") {
-            has_kind = true;
-        }
-        if has_api_version && has_kind {
-            return true;
-        }
-    }
-    false
 }
 
 fn count_non_blank_lines(path: &Path) -> usize {

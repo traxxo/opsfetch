@@ -1,43 +1,191 @@
-use crate::{art, scanner::ScanResult};
+use crate::{art::{self, Logo}, scanner::ScanResult};
 use owo_colors::OwoColorize;
 
 // Side-by-side layout needs at least this many columns to look good
-const MIN_COLS_FOR_LOGO: u16 = 90;
+const MIN_COLS_FOR_LOGO: usize = 90;
 
+/// Space between the logo and the text
+const GAP: usize = 3;
+
+/// Column where the values start
+const LABEL_W: usize = 26;
+
+#[derive(Clone, Copy)]
 pub struct RenderOpts {
-    pub no_color: bool,
-    pub minimal:  bool,
+    pub color:   bool,
+    pub minimal: bool,
+    /// Terminal width in columns
+    pub width:   usize,
 }
 
-pub fn render(result: &ScanResult, opts: &RenderOpts) {
-    let use_color = !opts.no_color && std::env::var("NO_COLOR").is_err();
-    let minimal   = opts.minimal || crate::terminal_width() < MIN_COLS_FOR_LOGO;
-    let info      = build_info_lines(result, use_color);
-    render_with_logo(art::LOGO_DEFAULT, &info, minimal, use_color);
+impl RenderOpts {
+    fn shows_logo(&self) -> bool {
+        !self.minimal && self.width >= MIN_COLS_FOR_LOGO
+    }
+
+    /// Columns left for a value next to its label.
+    fn value_width(&self, logo: &Logo) -> usize {
+        let used = if self.shows_logo() { logo.width() + GAP } else { 0 };
+        self.width.saturating_sub(used + LABEL_W)
+    }
+}
+
+pub fn render(result: &ScanResult, opts: &RenderOpts) -> String {
+    let logo = &art::LOGO_DEFAULT;
+    let info = build_info_lines(result, opts.color, opts.value_width(logo));
+    render_with_logo(logo, &info, opts)
 }
 
 /// Shared side-by-side (or minimal) renderer used by both the full and focused display paths.
-pub(crate) fn render_with_logo(logo: &[&str], info: &[String], minimal: bool, use_color: bool) {
-    if minimal {
-        for line in info {
-            println!("{}", line);
+pub(crate) fn render_with_logo(logo: &Logo, info: &[String], opts: &RenderOpts) -> String {
+    let mut out = String::new();
+    if opts.shows_logo() {
+        let art   = logo.render(opts.color);
+        let blank = " ".repeat(logo.width());
+        let room  = opts.width - logo.width() - GAP;
+        out.push('\n');
+        for i in 0..art.len().max(info.len()) {
+            let left  = art.get(i).unwrap_or(&blank);
+            let right = info.get(i).map(|line| fit(line, room)).unwrap_or_default();
+            let line  = format!("{left}{:GAP$}{right}", "");
+            out.push_str(line.trim_end());
+            out.push('\n');
         }
+        out.push('\n');
     } else {
-        let logo_w = art::logo_width(logo);
-        let rows   = logo.len().max(info.len());
-        for i in 0..rows {
-            let raw_left = logo.get(i).copied().unwrap_or("");
-            let left = if use_color { raw_left.to_string() } else { art::strip_ansi(raw_left) };
-            let right = info.get(i).map(|s| s.as_str()).unwrap_or("");
-            println!("{:<width$}  {}", left, right, width = logo_w);
+        for line in info {
+            out.push_str(fit(line, opts.width).trim_end());
+            out.push('\n');
         }
     }
+    if opts.color && !has_truecolor() { to_256_colors(&out) } else { out }
+}
+
+/// Cut a line to `width` visible columns. Colour codes take no space.
+fn fit(line: &str, width: usize) -> String {
+    let mut out     = String::with_capacity(line.len());
+    let mut visible = 0;
+    let mut chars   = line.chars();
+    let total       = visible_len(line);
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            out.push(ch);
+            for c in chars.by_ref() {
+                out.push(c);
+                if c == 'm' { break; }
+            }
+            continue;
+        }
+        if total > width && visible + 1 >= width {
+            out.push('…');
+            if line.contains('\x1b') { out.push_str("\x1b[0m"); }
+            break;
+        }
+        out.push(ch);
+        visible += 1;
+    }
+    out
+}
+
+fn visible_len(s: &str) -> usize {
+    let mut in_code = false;
+    s.chars()
+        .filter(|&ch| match (in_code, ch) {
+            (true, 'm')    => { in_code = false; false }
+            (true, _)      => false,
+            (_, '\x1b')    => { in_code = true; false }
+            _              => true,
+        })
+        .count()
+}
+
+/// Join as many items as fit and say how many are left: `a, b, +3 more`.
+fn join_fit<S: AsRef<str>>(items: &[S], width: usize) -> String {
+    let all = items.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", ");
+    if all.chars().count() <= width {
+        return all;
+    }
+    let mut out = String::new();
+    for (i, item) in items.iter().enumerate() {
+        let sep  = if i == 0 { "" } else { ", " };
+        let left = items.len() - i - 1;
+        // Keep room for the note unless this is the last item
+        let note = if left > 0 { format!(", +{left} more").len() } else { 0 };
+        if i > 0 && out.chars().count() + sep.len() + item.as_ref().chars().count() + note > width {
+            return format!("{out}, +{} more", items.len() - i);
+        }
+        out.push_str(sep);
+        out.push_str(item.as_ref());
+    }
+    out
+}
+
+// ── Terminals without 24-bit colour ───────────────────────────────────────────
+
+fn has_truecolor() -> bool {
+    std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit")
+        || std::env::var("TERM").is_ok_and(|t| t.contains("direct") || t.contains("kitty") || t.contains("ghostty") || t.contains("alacritty"))
+}
+
+/// Replace 24-bit colour codes (`38;2;r;g;b`) with the nearest of the 256 standard colours.
+fn to_256_colors(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, part) in text.split("\x1b[").enumerate() {
+        if i == 0 {
+            out.push_str(part);
+            continue;
+        }
+        out.push_str("\x1b[");
+        let Some((code, rest)) = part.split_once('m') else {
+            out.push_str(part);
+            continue;
+        };
+        let nums: Vec<u8> = code.split(';').filter_map(|n| n.parse().ok()).collect();
+        match nums[..] {
+            [layer @ (38 | 48), 2, r, g, b] => out.push_str(&format!("{layer};5;{}", nearest_256(r, g, b))),
+            _ => out.push_str(code),
+        }
+        out.push('m');
+        out.push_str(rest);
+    }
+    out
+}
+
+fn nearest_256(r: u8, g: u8, b: u8) -> u8 {
+    const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    let level = |v: u8| (0..6u8).min_by_key(|&i| LEVELS[i as usize].abs_diff(v)).unwrap_or(0);
+    let dist  = |c: [u8; 3]| -> u32 {
+        [r, g, b].iter().zip(c).map(|(a, b)| u32::from(a.abs_diff(b)).pow(2)).sum()
+    };
+    let (ri, gi, bi) = (level(r), level(g), level(b));
+    let cube = [LEVELS[ri as usize], LEVELS[gi as usize], LEVELS[bi as usize]];
+    // The grey ramp is finer than the cube
+    let avg  = (u32::from(r) + u32::from(g) + u32::from(b)) / 3;
+    let step = (avg.saturating_sub(3) / 10).min(23) as u8;
+    let grey = 8 + step * 10;
+    if dist([grey; 3]) < dist(cube) { 232 + step } else { 16 + 36 * ri + 6 * gi + bi }
 }
 
 // ── Info line builder ─────────────────────────────────────────────────────────
 
-fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
+fn build_info_lines(result: &ScanResult, uc: bool, value_w: usize) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
+
+    // ── Live cluster (Blue), only with --live ───────────────────────────
+    if let Some(k8s) = &result.k8s {
+        v.push(hdr("Cluster", uc, C::Blue));
+        if let Some(context) = &k8s.context {
+            v.push(kv("  Context", context, uc, C::Blue));
+        }
+        let ready = k8s.node_statuses.iter().filter(|n| n.ready).count();
+        v.push(kv("  Nodes", &format!("{} / {} ready", ready, k8s.node_statuses.len()), uc, C::Blue));
+        for (label, pods) in [("  Crash Loops", &k8s.crashloop_pods), ("  Pending Pods", &k8s.pending_pods)] {
+            if !pods.is_empty() {
+                v.push(kv(label, &format!("{} ({})", pods.len(), join_fit(pods, value_w.saturating_sub(6))), uc, C::Red));
+            }
+        }
+        v.push(String::new());
+    }
 
     // ── Kubernetes Manifests (Blue) ─────────────────────────────────────
     {
@@ -48,18 +196,17 @@ fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
 
             // Resource composition — top kinds
             let mut sorted: Vec<(&String, &usize)> = km.resource_counts.iter().collect();
-            sorted.sort_by(|a, b| b.1.cmp(a.1));
-            let top: Vec<String> = sorted.iter().take(6)
-                .map(|(k, c)| format!("{}: {}", k, c))
-                .collect();
-            v.push(kv("  Resources", &format!("{} ({})", total_resources, top.join(", ")), uc, C::Blue));
+            sorted.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
+            let kinds: Vec<String> = sorted.iter().map(|(k, c)| format!("{c} {k}")).collect();
+            v.push(kv("  Resources", &total_resources.to_string(), uc, C::Blue));
+            v.extend(kv_list("  Kinds", &kinds, value_w, uc, C::Blue));
 
             if !km.namespaces.is_empty() {
                 v.push(kv("  Namespaces", &format!("{}", km.namespaces.len()), uc, C::Blue));
             }
             if !km.crds.is_empty() {
                 let crd_list: Vec<&str> = km.crds.iter().map(|s| s.as_str()).collect();
-                v.push(kv("  CRDs", &crd_list.join(", "), uc, C::Blue));
+                v.extend(kv_list("  Custom Kinds", &crd_list, value_w, uc, C::Blue));
             }
             if !km.images.is_empty() {
                 v.push(kv("  Images", &format!("{} unique", km.images.len()), uc, C::Blue));
@@ -67,17 +214,14 @@ fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
 
             // Resource footprint
             if km.total_cpu_millicores > 0 || km.total_memory_mib > 0 {
-                v.push(String::new());
-                v.push(hdr("  Resource Requests", uc, C::Blue));
-                if km.total_cpu_millicores > 0 {
-                    v.push(kv("    CPU", &format!("{}m", km.total_cpu_millicores), uc, C::Blue));
-                }
-                if km.total_memory_mib > 0 {
-                    v.push(kv("    Memory", &format_memory(km.total_memory_mib), uc, C::Blue));
-                }
+                v.push(kv("  Requests", &format!(
+                    "{} CPU, {} memory", format_cores(km.total_cpu_millicores), format_memory(km.total_memory_mib),
+                ), uc, C::Blue));
             }
             if km.pvc_count > 0 {
-                v.push(kv("    Storage", &format!("{} PVC(s), {}", km.pvc_count, format_memory(km.total_pvc_mib)), uc, C::Blue));
+                v.push(kv("  Storage", &format!(
+                    "{} in {} {}", format_memory(km.total_pvc_mib), km.pvc_count, plural(km.pvc_count, "PVC"),
+                ), uc, C::Blue));
             }
 
             v.push(String::new());
@@ -120,8 +264,7 @@ fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
         }
 
         if !go.helm_charts.is_empty() {
-            v.push(String::new());
-            v.push(kv("  Helm Charts", &format!("({})", go.helm_charts.len()), uc, C::Purple));
+            v.push(kv("  Helm Charts", &go.helm_charts.len().to_string(), uc, C::Purple));
             const MAX_CHARTS: usize = 5;
             for chart in go.helm_charts.iter().take(MAX_CHARTS) {
                 v.push(kv(&format!("    {}", chart.name), &chart.version, uc, C::Purple));
@@ -140,12 +283,14 @@ fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
     if has_iac {
         v.push(hdr("Infrastructure as Code", uc, C::Purple));
         if let Some(tf) = &result.iac.terraform {
-            let prov = if tf.providers.is_empty() {
-                String::new()
-            } else {
-                format!(" | {}", tf.providers.join(", "))
-            };
-            v.push(kv("  Terraform", &format!("{} files{}", tf.tf_file_count, prov), uc, C::Purple));
+            v.push(kv("  Terraform", &format!(
+                "{} {}, {} {}",
+                tf.tf_file_count, plural(tf.tf_file_count, "file"),
+                tf.module_count,  plural(tf.module_count, "module"),
+            ), uc, C::Purple));
+            if !tf.providers.is_empty() {
+                v.extend(kv_list("  Providers", &tf.providers, value_w, uc, C::Purple));
+            }
         }
         if let Some(ans) = &result.iac.ansible {
             v.push(kv(
@@ -153,9 +298,9 @@ fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
                 &format!(
                     "{} {}, {} {}",
                     ans.role_count,
-                    if ans.role_count == 1 { "role" } else { "roles" },
+                    plural(ans.role_count, "role"),
                     ans.playbook_count,
-                    if ans.playbook_count == 1 { "playbook" } else { "playbooks" },
+                    plural(ans.playbook_count, "playbook"),
                 ),
                 uc,
                 C::Purple,
@@ -168,7 +313,7 @@ fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
     if !result.cicd.workflows.is_empty() {
         v.push(hdr("CI/CD", uc, C::Cyan));
         let names: Vec<&str> = result.cicd.workflows.iter().map(|w| w.name.as_str()).collect();
-        v.push(kv("  Workflows", &names.join(", "), uc, C::Cyan));
+        v.extend(kv_list("  Workflows", &names, value_w, uc, C::Cyan));
         if result.cicd.workflows.iter().any(|w| w.has_codeql) {
             v.push(kv("  CodeQL", "enabled", uc, C::Cyan));
         }
@@ -179,18 +324,23 @@ fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
     }
 
     // ── Containers (Green) ────────────────────────────────────────────────
-    if !result.container.base_images.is_empty() || result.container.has_compose {
+    if result.container.dockerfile_count > 0 || result.container.has_compose {
         v.push(hdr("Containers", uc, C::Green));
+        if result.container.dockerfile_count > 0 {
+            v.push(kv("  Dockerfiles", &result.container.dockerfile_count.to_string(), uc, C::Green));
+        }
         if !result.container.base_images.is_empty() {
             let mut seen = std::collections::HashSet::new();
             let uniq: Vec<&str> = result.container.base_images.iter()
                 .filter(|i| seen.insert(i.as_str()))
                 .map(|s| s.as_str())
                 .collect();
-            v.push(kv("  Base Images", &uniq.join(", "), uc, C::Green));
+            v.extend(kv_list("  Base Images", &uniq, value_w, uc, C::Green));
         }
         if result.container.has_compose {
-            v.push(kv("  Compose", &format!("yes ({} images)", result.container.total_image_count), uc, C::Green));
+            v.push(kv("  Compose", &format!(
+                "{} {}", result.container.compose_image_count, plural(result.container.compose_image_count, "image"),
+            ), uc, C::Green));
         }
         v.push(String::new());
     }
@@ -205,19 +355,30 @@ fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
         if let Some(c) = &g.last_commit_relative {
             v.push(kv("  Last Commit", c, uc, C::White));
         }
+        if let Some(n) = g.commit_count {
+            v.push(kv("  Commits", &fmt_num(n as usize), uc, C::White));
+        }
         if let Some(kb) = g.repo_size_kb {
-            v.push(kv("  Size", &format!("{} KB", fmt_num(kb as usize)), uc, C::White));
+            v.push(kv("  Size", &format_kib(kb), uc, C::White));
         }
     }
 
     // ── LOC bar ───────────────────────────────────────────────────────────
     if result.loc.total_loc > 0 {
         v.push(String::new());
-        v.push(hdr("LOC Breakdown", uc, C::White));
+        v.push(format!(
+            "{}{}",
+            hdr("Lines of Code", uc, C::White),
+            dim_line(&format!("{:pad$}{}", "", fmt_num(result.loc.total_loc), pad = LABEL_W - 13), uc),
+        ));
         v.push(loc_bar(&result.loc, uc));
         for line in loc_legend(&result.loc, uc) {
             v.push(line);
         }
+    }
+
+    if v.is_empty() {
+        v.push(dim_line("No ops tooling found here", uc));
     }
 
     // ── Scan duration (always last) ───────────────────────────────────────
@@ -230,7 +391,6 @@ fn build_info_lines(result: &ScanResult, uc: bool) -> Vec<String> {
 // ── Colour helpers ────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy)]
-#[allow(dead_code)]
 pub(crate) enum C { Blue, Purple, Cyan, Green, White, Red, Orange }
 
 pub(crate) fn hdr(title: &str, uc: bool, c: C) -> String {
@@ -247,7 +407,9 @@ pub(crate) fn hdr(title: &str, uc: bool, c: C) -> String {
 }
 
 pub(crate) fn kv(label: &str, value: &str, uc: bool, c: C) -> String {
-    if !uc { return format!("{:<26}{}", label, value); }
+    // At least one space, also after a very long label
+    let pad = LABEL_W.saturating_sub(label.chars().count()).max(1);
+    if !uc { return format!("{label}{:pad$}{value}", ""); }
     let lbl = match c {
         C::Blue   => format!("{}", label.blue()),
         C::Purple => format!("{}", label.purple()),
@@ -257,9 +419,28 @@ pub(crate) fn kv(label: &str, value: &str, uc: bool, c: C) -> String {
         C::Red    => format!("{}", label.red()),
         C::Orange => format!("{}", label.truecolor(240, 80, 50)),
     };
-    // Left-pad the value to align columns (label is at most 26 visible chars)
-    let pad = 26usize.saturating_sub(label.len());
-    format!("{}{:>pad$}{}", lbl, "", value, pad = pad)
+    format!("{lbl}{:pad$}{value}", "")
+}
+
+/// A list next to its label, on two lines if it is long.
+fn kv_list<S: AsRef<str>>(label: &str, items: &[S], width: usize, uc: bool, c: C) -> Vec<String> {
+    let mut first = 0;
+    let mut used  = 0;
+    for item in items {
+        // Every item but the last is followed by a comma
+        let len = item.as_ref().chars().count() + usize::from(first + 1 < items.len());
+        if first > 0 && used + 1 + len > width { break; }
+        used += len + usize::from(first > 0);
+        first += 1;
+    }
+    if first == items.len() {
+        return vec![kv(label, &join_fit(items, width), uc, c)];
+    }
+    let head: Vec<&str> = items[..first].iter().map(AsRef::as_ref).collect();
+    vec![
+        kv(label, &format!("{},", head.join(", ")), uc, c),
+        kv("", &join_fit(&items[first..], width), uc, c),
+    ]
 }
 
 pub(crate) fn dim_line(s: &str, uc: bool) -> String {
@@ -293,13 +474,12 @@ fn loc_bar(loc: &crate::loc::LocInfo, uc: bool) -> String {
             for _ in 0..*n { bar.push('█'); }
         }
     }
-    bar.push_str(&format!("  {:>6} lines", fmt_num(total)));
     bar
 }
 
 fn loc_legend(loc: &crate::loc::LocInfo, uc: bool) -> Vec<String> {
     let total = loc.total_loc;
-    const MAX: usize = 58;
+    const MAX: usize = BAR_W + 4;
     let mut lines = Vec::new();
     let mut cur = String::from("  ");
     let mut vis = 2usize;
@@ -307,25 +487,39 @@ fn loc_legend(loc: &crate::loc::LocInfo, uc: bool) -> Vec<String> {
     for cat in &loc.categories {
         let pct  = cat.loc as f64 / total as f64 * 100.0;
         let plain = format!("■ {} {:.1}%  ", cat.name, pct);
-        if vis + plain.len() > MAX && vis > 2 {
+        if vis + plain.chars().count() > MAX && vis > 2 {
             lines.push(cur.trim_end().to_string());
             cur = String::from("  ");
             vis = 2;
         }
         if uc {
             let (r, g, b) = cat.color;
-            cur.push_str(&format!("{}  ", "■".truecolor(r, g, b)));
+            cur.push_str(&format!("{} ", "■".truecolor(r, g, b)));
             cur.push_str(&format!("{} {:.1}%  ", cat.name, pct));
         } else {
             cur.push_str(&plain);
         }
-        vis += plain.len();
+        vis += plain.chars().count();
     }
     if vis > 2 { lines.push(cur.trim_end().to_string()); }
     lines
 }
 
-fn format_memory(mib: u64) -> String {
+/// `4500` milli-cores → `4.5`
+pub(crate) fn format_cores(millis: u64) -> String {
+    let cores = format!("{:.2}", millis as f64 / 1000.0);
+    cores.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+pub(crate) fn plural(n: usize, word: &str) -> String {
+    if n == 1 { word.to_string() } else { format!("{word}s") }
+}
+
+pub(crate) fn format_kib(kib: u64) -> String {
+    if kib >= 1024 { format_memory(kib / 1024) } else { format!("{kib} KiB") }
+}
+
+pub(crate) fn format_memory(mib: u64) -> String {
     if mib >= 1024 {
         let gib = mib as f64 / 1024.0;
         if gib == gib.floor() {
@@ -346,4 +540,48 @@ fn fmt_num(n: usize) -> String {
         r.push(ch);
     }
     r.chars().rev().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_lines_are_cut_without_counting_colour() {
+        assert_eq!(fit("abcdef", 6), "abcdef");
+        assert_eq!(fit("abcdefg", 6), "abcde…");
+        assert_eq!(fit("\x1b[34mabcdef\x1b[39m", 6), "\x1b[34mabcdef\x1b[39m");
+        assert_eq!(visible_len(&fit("\x1b[34mabcdefg\x1b[39m", 6)), 6);
+    }
+
+    #[test]
+    fn lists_say_what_was_left_out() {
+        assert_eq!(join_fit(&["one", "two", "three"], 15), "one, two, three");
+        assert_eq!(join_fit(&["one", "two", "three"], 14), "one, +2 more");
+        assert_eq!(join_fit(&["much-too-long"], 3), "much-too-long");
+    }
+
+    #[test]
+    fn long_lists_use_a_second_line() {
+        let items = ["one", "two", "three", "four", "five"];
+        let lines = kv_list("L", &items, 13, false, C::Blue);
+        let values: Vec<&str> = lines.iter().map(|l| l[LABEL_W..].trim_end()).collect();
+        assert_eq!(values, ["one, two,", "three, +2 more"]);
+        assert_eq!(kv_list("L", &items[..3], 15, false, C::Blue).len(), 1);
+    }
+
+    #[test]
+    fn colours_fall_back_to_the_256_palette() {
+        assert_eq!(to_256_colors("\x1b[38;2;255;0;0mx\x1b[0m"), "\x1b[38;5;196mx\x1b[0m");
+        assert_eq!(nearest_256(128, 128, 128), 244);
+        assert_eq!(to_256_colors("plain\x1b[1mbold"), "plain\x1b[1mbold");
+    }
+
+    #[test]
+    fn numbers() {
+        assert_eq!(format_cores(4500), "4.5");
+        assert_eq!(format_cores(2000), "2");
+        assert_eq!(format_memory(1536), "1.5 GiB");
+        assert_eq!(fmt_num(1234567), "1,234,567");
+    }
 }

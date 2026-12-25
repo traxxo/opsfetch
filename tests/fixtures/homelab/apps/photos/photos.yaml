@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: photos
+  namespace: photos
+spec:
+  serviceName: photos
+  template:
+    spec:
+      containers:
+        - image: example.org/photos:5
+          name: photos
+          resources:
+            requests:
+              cpu: 1500m
+              memory: 3Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: library
+  namespace: photos
+spec:
+  resources:
+    requests:
+      storage: 500Gi
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: photos
+  namespace: photos
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: photos
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: photos
+  namespace: photos
+spec:
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt

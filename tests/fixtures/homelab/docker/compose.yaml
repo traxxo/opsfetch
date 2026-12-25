@@ -1,0 +1,7 @@
+services:
+  status:
+    build: ./status-page
+  db:
+    image: postgres:17
+  cache:
+    image: valkey/valkey:8

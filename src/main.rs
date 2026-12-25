@@ -1,4 +1,5 @@
 mod art;
+mod art_data;
 mod config;
 mod config_file;
 mod display;
@@ -12,10 +13,14 @@ mod container;
 mod git;
 mod gitops;
 mod loc;
+mod manifest;
+mod walk;
 
 use clap::Parser;
 use config::Cli;
+use config_file::SectionConfig;
 use display::RenderOpts;
+use std::io::{IsTerminal, Write};
 
 #[derive(Debug, Clone, Copy)]
 enum TechKind {
@@ -43,99 +48,95 @@ fn resolve_tech(s: &str) -> Option<TechKind> {
 
 #[tokio::main]
 async fn main() {
-    let cli       = Cli::parse();
-    let file_cfg  = config_file::load();
+    let cli      = Cli::parse();
+    let file_cfg = config_file::load();
+
+    let kind = cli.tech.as_deref().map(|raw| resolve_tech(raw).unwrap_or_else(|| unknown_tech(raw)));
+
+    if !cli.path.is_dir() {
+        eprintln!("opsfetch: {} is not a folder", cli.path.display());
+        std::process::exit(1);
+    }
 
     // Build effective render options: CLI flags win, then config file, then defaults
+    let no_color = cli.no_color
+        || file_cfg.display.no_color
+        || std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+        || !std::io::stdout().is_terminal();
     let opts = RenderOpts {
-        no_color: cli.no_color || file_cfg.display.no_color,
-        minimal:  cli.minimal  || file_cfg.display.minimal,
+        color:   !no_color,
+        minimal: cli.minimal || file_cfg.display.minimal,
+        width:   terminal_width(),
     };
 
-    match &cli.tech {
-        None => {
-            // Full scan -- existing behavior unchanged
-            if cli.watch {
-                watch_loop(&cli, &opts).await;
-            } else {
-                let result = scanner::run_all_scans(&cli).await;
-                if cli.json {
-                    println!("{}", serde_json::to_string_pretty(&result).unwrap_or_default());
-                } else {
-                    display::render(&result, &opts);
-                }
-            }
-        }
-        Some(raw) => {
-            match resolve_tech(raw) {
-                None => {
-                    // Unknown tech -> stderr, exit 1
-                    eprintln!("opsfetch: unknown technology '{}'", raw);
-                    eprintln!();
-                    eprintln!("Supported technologies:");
-                    eprintln!("  kubernetes  (k8s)");
-                    eprintln!("  terraform   (tf)");
-                    eprintln!("  ansible");
-                    eprintln!("  github-actions (gha)");
-                    eprintln!("  docker");
-                    eprintln!("  gitops      (flux, argocd, argo)");
-                    eprintln!("  git");
-                    std::process::exit(1);
-                }
-                Some(kind) => {
-                    if cli.watch {
-                        watch_loop_focused(kind, &cli, &opts).await;
-                    } else {
-                        let (result, logo) = focused_scan(kind, &cli).await;
-                        if cli.json {
-                            println!("{}", serde_json::to_string_pretty(&result).unwrap_or_default());
-                        } else {
-                            display_sub::render_focused(&result, logo, &opts);
-                        }
-                    }
-                }
-            }
-        }
+    if !cli.watch {
+        print_output(&run(kind, &cli, &file_cfg.sections, &opts).await);
+        return;
+    }
+    loop {
+        // Scan first, so that the old screen stays until the new one is ready
+        let opts   = RenderOpts { width: terminal_width(), ..opts };
+        let output = run(kind, &cli, &file_cfg.sections, &opts).await;
+        print_output(&format!("\x1b[2J\x1b[H{output}"));
+        tokio::time::sleep(std::time::Duration::from_secs(cli.interval)).await;
     }
 }
 
-async fn focused_scan(kind: TechKind, cli: &Cli) -> (scanner::FocusedResult, &'static [&'static str]) {
+/// Scan once and return the text to print.
+async fn run(kind: Option<TechKind>, cli: &Cli, sections: &SectionConfig, opts: &RenderOpts) -> String {
     match kind {
-        TechKind::Kubernetes    => (scanner::scan_k8s(cli).await,            art::LOGO_K8S),
-        TechKind::Terraform     => (scanner::scan_terraform(cli).await,      art::LOGO_TERRAFORM),
-        TechKind::Ansible       => (scanner::scan_ansible(cli).await,        art::LOGO_ANSIBLE),
-        TechKind::GithubActions => (scanner::scan_github_actions(cli).await, art::LOGO_GITHUB_ACTIONS),
-        TechKind::Docker        => (scanner::scan_docker(cli).await,         art::LOGO_DOCKER),
-        TechKind::GitOps        => (scanner::scan_gitops(cli).await,         art::LOGO_GITOPS),
-        TechKind::Git           => (scanner::scan_git(cli).await,            art::LOGO_GIT),
+        None => {
+            let result = scanner::run_all_scans(cli, sections).await;
+            if cli.json { to_json(&result) } else { display::render(&result, opts) }
+        }
+        Some(kind) => {
+            let (result, logo) = focused_scan(kind, cli).await;
+            if cli.json { to_json(&result) } else { display_sub::render_focused(&result, logo, opts) }
+        }
     }
 }
 
-async fn watch_loop(cli: &Cli, opts: &RenderOpts) {
-    loop {
-        print!("\x1b[2J\x1b[H");
-        let _ = std::io::Write::flush(&mut std::io::stdout());
+fn to_json(result: &impl serde::Serialize) -> String {
+    let mut json = serde_json::to_string_pretty(result).unwrap_or_default();
+    json.push('\n');
+    json
+}
 
-        let result = scanner::run_all_scans(cli).await;
-        display::render(&result, opts);
-
-        tokio::time::sleep(std::time::Duration::from_secs(cli.interval)).await;
+/// Print without a panic when the reader has gone, as in `opsfetch | head`.
+fn print_output(text: &str) {
+    let mut stdout = std::io::stdout().lock();
+    if stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush()).is_err() {
+        std::process::exit(0);
     }
 }
 
-async fn watch_loop_focused(kind: TechKind, cli: &Cli, opts: &RenderOpts) {
-    loop {
-        print!("\x1b[2J\x1b[H");
-        let _ = std::io::Write::flush(&mut std::io::stdout());
+fn unknown_tech(raw: &str) -> ! {
+    eprintln!("opsfetch: unknown technology '{raw}'");
+    eprintln!();
+    eprintln!("Supported technologies:");
+    eprintln!("  kubernetes  (k8s)");
+    eprintln!("  terraform   (tf)");
+    eprintln!("  ansible");
+    eprintln!("  github-actions (gha)");
+    eprintln!("  docker");
+    eprintln!("  gitops      (flux, argocd, argo)");
+    eprintln!("  git");
+    std::process::exit(1);
+}
 
-        let (result, logo) = focused_scan(kind, cli).await;
-        display_sub::render_focused(&result, logo, opts);
-
-        tokio::time::sleep(std::time::Duration::from_secs(cli.interval)).await;
+async fn focused_scan(kind: TechKind, cli: &Cli) -> (scanner::FocusedResult, &'static art::Logo) {
+    match kind {
+        TechKind::Kubernetes    => (scanner::scan_k8s(cli).await,            &art::LOGO_K8S),
+        TechKind::Terraform     => (scanner::scan_terraform(cli).await,      &art::LOGO_TERRAFORM),
+        TechKind::Ansible       => (scanner::scan_ansible(cli).await,        &art::LOGO_ANSIBLE),
+        TechKind::GithubActions => (scanner::scan_github_actions(cli).await, &art::LOGO_GITHUB_ACTIONS),
+        TechKind::Docker        => (scanner::scan_docker(cli).await,         &art::LOGO_DOCKER),
+        TechKind::GitOps        => (scanner::scan_gitops(cli).await,         &art::LOGO_GITOPS),
+        TechKind::Git           => (scanner::scan_git(cli).await,            &art::LOGO_GIT),
     }
 }
 
-pub(crate) fn terminal_width() -> u16 {
+fn terminal_width() -> usize {
     use terminal_size::{terminal_size, Width};
-    terminal_size().map(|(Width(w), _)| w).unwrap_or(120)
+    terminal_size().map_or(120, |(Width(w), _)| w as usize)
 }

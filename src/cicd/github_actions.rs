@@ -2,6 +2,9 @@ use super::{CicdInfo, WorkflowInfo};
 use ignore::WalkBuilder;
 use std::path::Path;
 
+/// Tools that look for leaked secrets, by how a workflow calls them.
+const SECRET_SCANNERS: &[&str] = &["gitleaks", "trufflehog", "ggshield", "detect-secrets", "secret-scanning"];
+
 pub fn collect(root: &Path) -> CicdInfo {
     let workflows_dir = root.join(".github").join("workflows");
     if !workflows_dir.is_dir() {
@@ -35,12 +38,12 @@ pub fn collect(root: &Path) -> CicdInfo {
             .unwrap_or_else(|| "unknown".to_string());
 
         let has_codeql = content.contains("github/codeql-action");
-        let has_secret_scanning = content.contains("secret-scanning")
-            || content.contains("advanced-security");
+        let has_secret_scanning = SECRET_SCANNERS.iter().any(|tool| content.contains(tool));
 
         workflows.push(WorkflowInfo { name, has_codeql, has_secret_scanning });
     }
 
+    workflows.sort_by(|a, b| a.name.cmp(&b.name));
     CicdInfo { workflows }
 }
 

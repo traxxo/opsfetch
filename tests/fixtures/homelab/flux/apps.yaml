@@ -1,0 +1,38 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata: {name: homelab, namespace: flux-system}
+spec: {interval: 5m, url: https://example.org/homelab.git}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: wiki, namespace: flux-system}
+spec:
+  path: ./apps/wiki
+  sourceRef:
+    kind: GitRepository
+    name: homelab
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: photos, namespace: flux-system}
+spec:
+  path: ./apps/photos
+  sourceRef:
+    kind: GitRepository
+    name: homelab
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata: {name: charts, namespace: flux-system}
+spec: {url: https://charts.example.org}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: {name: monitoring, namespace: monitoring}
+spec:
+  chart:
+    spec:
+      chart: monitoring
+      sourceRef:
+        kind: HelmRepository
+        name: charts
