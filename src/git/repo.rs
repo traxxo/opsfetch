@@ -3,14 +3,16 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn collect(root: &Path) -> GitInfo {
-    let repo = match gix::open(root) {
+    // The search upwards needs the full path, a relative one ends at the current folder
+    let Ok(root) = root.canonicalize() else { return GitInfo::default() };
+    let repo = match gix::discover(root) {
         Ok(r) => r,
         Err(_) => return GitInfo::default(),
     };
 
     let branch               = get_branch(&repo);
     let last_commit_relative = get_last_commit_relative(&repo);
-    let repo_size_kb         = get_git_dir_size_kb(repo.git_dir());
+    let repo_size_kb         = get_git_dir_size_kb(repo.common_dir());
     let commit_count         = get_commit_count(&repo);
 
     GitInfo { branch, last_commit_relative, repo_size_kb, commit_count }
@@ -64,9 +66,9 @@ fn dir_size_recursive(dir: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
     let mut total = 0u64;
     for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file()      { total += entry.metadata().map(|m| m.len()).unwrap_or(0); }
-        else if path.is_dir()  { total += dir_size_recursive(&path); }
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() { total += dir_size_recursive(&entry.path()); }
+        else             { total += meta.len(); }
     }
     total
 }

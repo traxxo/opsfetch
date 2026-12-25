@@ -1,107 +1,83 @@
 use super::AnsibleInfo;
-use ignore::WalkBuilder;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::path::Path;
+use yaml_rust2::YamlLoader;
 
 pub fn collect(root: &Path) -> Option<AnsibleInfo> {
-    let mut found_ansible_indicator = false;
     let mut has_cfg = false;
-    let mut role_names: HashSet<String> = HashSet::new();
-    let mut playbook_paths: HashSet<std::path::PathBuf> = HashSet::new();
+    let mut roles: BTreeSet<String> = BTreeSet::new();
+    let mut playbooks: Vec<String> = Vec::new();
     let mut task_file_count = 0usize;
 
-    let walker = WalkBuilder::new(root)
-        .hidden(false)
-        .git_ignore(true)
-        .follow_links(false)
-        .build();
-
-    for entry in walker.flatten() {
-        let path = entry.path().to_path_buf();
-        let components: Vec<_> = path.components().collect();
-
-        let file_name = match path.file_name().and_then(|n| n.to_str()) {
-            Some(n) => n,
-            None => continue,
-        };
-
-        // ansible.cfg anywhere in the tree is a strong indicator
-        if file_name == "ansible.cfg" {
-            found_ansible_indicator = true;
+    for file in crate::walk::files(root) {
+        if file.name == "ansible.cfg" {
             has_cfg = true;
             continue;
         }
-
-        if !path.is_file() {
+        if !file.is_yaml() {
             continue;
         }
 
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        if ext != "yml" && ext != "yaml" {
-            continue;
-        }
-
-        // Count task files: any .yml/.yaml under a tasks/ directory (non-exclusive)
-        if components.iter().any(|c| c.as_os_str() == "tasks") {
+        let dirs = file.dirs();
+        if dirs.contains(&"tasks") {
             task_file_count += 1;
-            found_ansible_indicator = true;
         }
 
-        // roles/<name>/tasks/main.yml  — pattern can appear anywhere in the tree
-        if let Some(idx) = components.iter().rposition(|c| c.as_os_str() == "roles") {
-            if components.len() > idx + 3 {
-                let task_dir = components[idx + 2].as_os_str();
-                let file = components[idx + 3].as_os_str();
-                if task_dir == "tasks" && (file == "main.yml" || file == "main.yaml") {
-                    let role_name = components[idx + 1].as_os_str().to_string_lossy().into_owned();
-                    role_names.insert(role_name);
-                    found_ansible_indicator = true;
-                    continue;
+        // roles/<name>/tasks/main.yml, anywhere in the tree
+        if let Some(idx) = dirs.iter().rposition(|d| *d == "roles") {
+            if let [name, "tasks"] = dirs[idx + 1..] {
+                if file.name == "main.yml" || file.name == "main.yaml" {
+                    roles.insert(name.to_string());
                 }
             }
-        }
-
-        // site.yml / site.yaml anywhere counts as a playbook
-        if file_name == "site.yml" || file_name == "site.yaml" {
-            playbook_paths.insert(path.clone());
-            found_ansible_indicator = true;
             continue;
         }
 
-        // playbooks/<anything...>/<file>.yml — any depth under a "playbooks" dir
-        if components.iter().any(|c| c.as_os_str() == "playbooks") {
-            playbook_paths.insert(path.clone());
-            found_ansible_indicator = true;
+        if file.read().is_some_and(|c| is_playbook(&c)) {
+            playbooks.push(file.rel);
         }
     }
 
-    if !found_ansible_indicator {
+    // A tasks/ folder alone proves nothing, other tools use that name as well
+    if !has_cfg && roles.is_empty() && playbooks.is_empty() {
         return None;
     }
 
-    let mut sorted_roles: Vec<String> = role_names.into_iter().collect();
-    sorted_roles.sort();
-
-    let mut sorted_playbooks: Vec<String> = playbook_paths
-        .into_iter()
-        .map(|p| {
-            p.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        })
-        .collect();
-    sorted_playbooks.sort();
-    sorted_playbooks.dedup();
-
-    let count_roles    = sorted_roles.len();
-    let count_playbooks = sorted_playbooks.len();
-
     Some(AnsibleInfo {
-        role_count:      count_roles,
-        playbook_count:  count_playbooks,
-        role_names:      sorted_roles,
-        playbook_paths:  sorted_playbooks,
+        role_count:     roles.len(),
+        playbook_count: playbooks.len(),
+        role_names:     roles.into_iter().collect(),
+        playbook_paths: playbooks,
         has_cfg,
         task_file_count,
     })
+}
+
+/// A playbook is a list of plays: each names its `hosts` or imports another playbook.
+fn is_playbook(content: &str) -> bool {
+    // Cheap check first, most YAML files are something else
+    if !content.contains("hosts:") && !content.contains("import_playbook:") {
+        return false;
+    }
+    let Ok(docs) = YamlLoader::load_from_str(content) else { return false };
+    docs.first().and_then(|doc| doc.as_vec()).is_some_and(|plays| {
+        plays.iter().any(|play| {
+            ["hosts", "import_playbook", "ansible.builtin.import_playbook"]
+                .iter()
+                .any(|key| !play[*key].is_badvalue())
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_playbook;
+
+    #[test]
+    fn playbooks_are_lists_of_plays() {
+        assert!(is_playbook("- name: Setup\n  hosts: all\n  roles: [base]\n"));
+        assert!(is_playbook("---\n- import_playbook: web.yml\n"));
+        assert!(!is_playbook("spec:\n  tls:\n    - hosts: [a.example]\n"));
+        assert!(!is_playbook("- name: Copy hosts: file\n  copy: {src: a, dest: b}\n"));
+    }
 }

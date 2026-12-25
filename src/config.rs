@@ -2,7 +2,7 @@ use clap::Parser;
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
-#[command(name = "opsfetch", version, about = "GitOps fetch — neofetch for homelab repos")]
+#[command(name = "opsfetch", version, about = "neofetch for GitOps and homelab repositories")]
 pub struct Cli {
     /// Technology to inspect (kubernetes/k8s, terraform/tf, ansible,
     /// github-actions/gha, docker, gitops/flux/argocd/argo, git).
@@ -14,8 +14,13 @@ pub struct Cli {
     #[arg(short, long, default_value = ".", global = true)]
     pub path: PathBuf,
 
-    /// Skip Kubernetes cluster check
+    /// Also ask the cluster of the current kubeconfig context for its nodes
+    /// and problem pods (full scan only)
     #[arg(long, default_value_t = false, global = true)]
+    pub live: bool,
+
+    /// Never contact a cluster. This is the default now; kept for old scripts
+    #[arg(long, default_value_t = false, global = true, hide = true)]
     pub no_k8s: bool,
 
     /// Output plain text without ANSI colors
@@ -31,10 +36,11 @@ pub struct Cli {
     pub json: bool,
 
     /// Watch mode: re-scan and refresh on an interval
-    #[arg(long, default_value_t = false, global = true)]
+    #[arg(long, default_value_t = false, global = true, conflicts_with = "json")]
     pub watch: bool,
 
-    /// Refresh interval for --watch in seconds [default: 5]
-    #[arg(long, default_value_t = 5, global = true)]
+    /// Refresh interval for --watch in seconds
+    #[arg(long, default_value_t = 5, global = true, value_name = "SECONDS",
+          value_parser = clap::value_parser!(u64).range(1..))]
     pub interval: u64,
 }

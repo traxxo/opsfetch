@@ -1,9 +1,11 @@
 use serde::Serialize;
-use std::sync::Arc;
+use std::path::Path;
+use std::time::Duration;
 
 use crate::{
     cicd::CicdInfo,
     config::Cli,
+    config_file::SectionConfig,
     container::ContainerInfo,
     git::GitInfo,
     gitops::GitOpsInfo,
@@ -12,8 +14,11 @@ use crate::{
     loc::LocInfo,
 };
 
+const CLUSTER_TIMEOUT: Duration = Duration::from_secs(8);
+
 #[derive(Debug, Default, Serialize)]
 pub struct ScanResult {
+    /// Live cluster state, only with --live
     pub k8s:       Option<K8sInfo>,
     pub k8s_manifests: K8sManifestInfo,
     pub iac:       IacInfo,
@@ -40,107 +45,73 @@ pub enum FocusedResult {
 }
 
 pub async fn scan_k8s(cli: &Cli) -> FocusedResult {
-    let path = Arc::new(cli.path.clone());
-    let info = tokio::task::spawn_blocking(move || crate::k8s::collect_manifests(&path))
-        .await
-        .unwrap_or_default();
-    FocusedResult::K8s(info)
+    FocusedResult::K8s(run_if(true, &cli.path, crate::k8s::collect_manifests).await)
 }
 
 pub async fn scan_ansible(cli: &Cli) -> FocusedResult {
-    let path = Arc::new(cli.path.clone());
-    let info = tokio::task::spawn_blocking(move || crate::iac::ansible::collect(&path))
-        .await
-        .unwrap_or_default();
-    FocusedResult::Ansible(info)
+    FocusedResult::Ansible(run_if(true, &cli.path, crate::iac::ansible::collect).await)
 }
 
 pub async fn scan_gitops(cli: &Cli) -> FocusedResult {
-    let path = Arc::new(cli.path.clone());
-    let info = tokio::task::spawn_blocking(move || crate::gitops::collect(&path))
-        .await
-        .unwrap_or_default();
-    FocusedResult::GitOps(info)
+    FocusedResult::GitOps(run_if(true, &cli.path, crate::gitops::collect).await)
 }
 
 pub async fn scan_github_actions(cli: &Cli) -> FocusedResult {
-    let path = Arc::new(cli.path.clone());
-    let info = tokio::task::spawn_blocking(move || crate::cicd::collect(&path))
-        .await
-        .unwrap_or_default();
-    FocusedResult::GithubActions(info)
+    FocusedResult::GithubActions(run_if(true, &cli.path, crate::cicd::collect).await)
 }
 
 pub async fn scan_terraform(cli: &Cli) -> FocusedResult {
-    let path = Arc::new(cli.path.clone());
-    let info = tokio::task::spawn_blocking(move || crate::iac::terraform::collect(&path))
-        .await
-        .unwrap_or_default();
-    FocusedResult::Terraform(info)
+    FocusedResult::Terraform(run_if(true, &cli.path, crate::iac::terraform::collect).await)
 }
 
 pub async fn scan_docker(cli: &Cli) -> FocusedResult {
-    let path = Arc::new(cli.path.clone());
-    let info = tokio::task::spawn_blocking(move || crate::container::collect(&path))
-        .await
-        .unwrap_or_default();
-    FocusedResult::Docker(info)
+    FocusedResult::Docker(run_if(true, &cli.path, crate::container::collect).await)
 }
 
 pub async fn scan_git(cli: &Cli) -> FocusedResult {
-    let path = Arc::new(cli.path.clone());
-    let info = tokio::task::spawn_blocking(move || crate::git::collect(&path))
-        .await
-        .unwrap_or_default();
-    FocusedResult::Git(info)
+    FocusedResult::Git(run_if(true, &cli.path, crate::git::collect).await)
 }
 
-pub async fn run_all_scans(cli: &Cli) -> ScanResult {
+/// Run a file collector on a blocking thread, or return the empty result if its section is off.
+async fn run_if<T, F>(enabled: bool, root: &Path, collect: F) -> T
+where
+    T: Default + Send + 'static,
+    F: FnOnce(&Path) -> T + Send + 'static,
+{
+    if !enabled {
+        return T::default();
+    }
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || collect(&root)).await.unwrap_or_default()
+}
+
+/// Ask the cluster. A problem is reported and leaves the section out.
+async fn scan_cluster() -> Option<K8sInfo> {
+    match tokio::time::timeout(CLUSTER_TIMEOUT, crate::k8s::collect()).await {
+        Ok(Ok(info)) => Some(info),
+        Ok(Err(e))   => { eprintln!("opsfetch: cannot read the cluster: {e:#}"); None }
+        Err(_)       => { eprintln!("opsfetch: the cluster did not answer in {}s", CLUSTER_TIMEOUT.as_secs()); None }
+    }
+}
+
+pub async fn run_all_scans(cli: &Cli, sections: &SectionConfig) -> ScanResult {
     let start = std::time::Instant::now();
-    let path  = Arc::new(cli.path.clone());
+    let root  = cli.path.as_path();
+    let live  = cli.live && !cli.no_k8s;
 
-    let k8s_handle = if !cli.no_k8s {
-        Some(tokio::spawn(crate::k8s::collect()))
-    } else {
-        None
-    };
-
-    let p = Arc::clone(&path);
-    let iac_h = tokio::task::spawn_blocking(move || crate::iac::collect(&p));
-
-    let p = Arc::clone(&path);
-    let cicd_h = tokio::task::spawn_blocking(move || crate::cicd::collect(&p));
-
-    let p = Arc::clone(&path);
-    let ctr_h = tokio::task::spawn_blocking(move || crate::container::collect(&p));
-
-    let p = Arc::clone(&path);
-    let git_h = tokio::task::spawn_blocking(move || crate::git::collect(&p));
-
-    let p = Arc::clone(&path);
-    let gitops_h = tokio::task::spawn_blocking(move || crate::gitops::collect(&p));
-
-    let p = Arc::clone(&path);
-    let loc_h = tokio::task::spawn_blocking(move || crate::loc::collect(&p));
-
-    let p = Arc::clone(&path);
-    let k8s_manifest_h = tokio::task::spawn_blocking(move || crate::k8s::collect_manifests(&p));
-
-    let k8s = if let Some(h) = k8s_handle {
-        h.await.ok().and_then(|r| r.ok())
-    } else {
-        None
-    };
+    let (k8s, k8s_manifests, iac, cicd, container, git, gitops, loc) = tokio::join!(
+        async { if live { scan_cluster().await } else { None } },
+        run_if(sections.kubernetes, root, crate::k8s::collect_manifests),
+        run_if(sections.iac,        root, crate::iac::collect),
+        run_if(sections.cicd,       root, crate::cicd::collect),
+        run_if(sections.containers, root, crate::container::collect),
+        run_if(true,                root, crate::git::collect),
+        run_if(sections.gitops,     root, crate::gitops::collect),
+        run_if(sections.loc,        root, crate::loc::collect),
+    );
 
     ScanResult {
-        k8s,
-        k8s_manifests: k8s_manifest_h.await.unwrap_or_default(),
-        iac:       iac_h.await.unwrap_or_default(),
-        cicd:      cicd_h.await.unwrap_or_default(),
-        container: ctr_h.await.unwrap_or_default(),
-        git:       git_h.await.unwrap_or_default(),
-        gitops:    gitops_h.await.unwrap_or_default(),
-        loc:       loc_h.await.unwrap_or_default(),
-        scan_ms:   start.elapsed().as_millis() as u64,
+        k8s, k8s_manifests, iac, cicd, container, git, gitops, loc,
+        scan_ms: start.elapsed().as_millis() as u64,
     }
 }

@@ -5,14 +5,13 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize, Default)]
 pub struct FileConfig {
     #[serde(default)]
-    #[allow(dead_code)]
     pub sections: SectionConfig,
     #[serde(default)]
     pub display: DisplayConfig,
 }
 
+/// Sections of the full scan. One that is off is not scanned at all.
 #[derive(Debug, Deserialize)]
-#[allow(dead_code)]
 pub struct SectionConfig {
     #[serde(default = "yes")]
     pub kubernetes: bool,

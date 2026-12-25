@@ -1,0 +1,12 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: dashboard, namespace: argocd}
+spec:
+  syncPolicy:
+    automated: {prune: true}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: by-hand, namespace: argocd}
+spec:
+  project: default

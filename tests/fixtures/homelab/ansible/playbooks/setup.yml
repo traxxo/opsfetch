@@ -1,0 +1,5 @@
+- name: Set up the nodes
+  hosts: nodes
+  roles:
+    - base
+    - backup
