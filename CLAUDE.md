@@ -10,7 +10,8 @@ cargo build --release          # optimized build (LTO, strip)
 cargo run -- --help            # show CLI options
 cargo run -- --path /some/repo # scan a specific repo
 cargo run -- --json            # JSON output
-cargo run -- --no-k8s          # skip live k8s cluster check
+cargo run -- --live            # also ask the live k8s cluster
+python3 art/build.py           # redraw the logos into src/art_data.rs
 cargo test                     # run tests
 cargo clippy                   # lint
 ```
@@ -21,12 +22,14 @@ cargo clippy                   # lint
 
 **Data flow:**
 1. `main.rs` — parses CLI (`config.rs`) and optional config file (`config_file.rs` → `~/.config/opsfetch/config.toml`)
-2. `scanner::run_all_scans` — fans out all collectors in parallel (k8s via `tokio::spawn`, rest via `spawn_blocking`) and assembles a `ScanResult`
-3. `display::render` — renders `ScanResult` to terminal (side-by-side logo+info layout, or `--minimal` single-column); respects `NO_COLOR` env var and auto-falls back to minimal if terminal is <90 cols
+2. `scanner::run_all_scans` — fans out all collectors in parallel (files via `spawn_blocking`; the live cluster only with `--live`) and assembles a `ScanResult`
+3. `display::render` — renders `ScanResult` to terminal (side-by-side logo+info layout, or `--minimal` single-column); plain when piped or with `NO_COLOR`, 256 colours without truecolor; auto-falls back to minimal if terminal is <90 cols
 4. `--json` flag bypasses display and serialises `ScanResult` directly with serde
 
 **Collector modules** (each returns its own `*Info` struct, all `#[derive(Serialize, Default)]`):
-- `k8s/` — live cluster query via `kube` crate; reads kubeconfig context, node ready status, crashloop/pending pods
+- `walk.rs` — the one file walker for all collectors; skips `.git`, `.terraform`, `node_modules`
+- `manifest.rs` — splits YAML into Kubernetes resources; used by `k8s/`, `gitops.rs` and `loc.rs`
+- `k8s/` — `manifest.rs` counts resources in files; `client.rs` asks the live cluster via `kube` (only with `--live`)
 - `iac/` — filesystem scan: `terraform/` (counts `.tf` files, extracts `required_providers`), `ansible/` (detects roles dirs and playbook YAMLs)
 - `cicd/` — `github_actions/` scans `.github/workflows/*.yml` for workflow names, CodeQL, secret scanning steps
 - `container/` — `docker/` scans Dockerfiles for `FROM` base images and detects compose files
@@ -56,7 +59,7 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 ## Technology Stack
 
 ## Languages
-- Rust (2021 edition) - Entire codebase (~2225 lines across 22 source files)
+- Rust (2021 edition) - Entire codebase
 - None - Pure Rust project
 ## Runtime
 - Rust (compiled native binary)
@@ -69,7 +72,6 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - serde 1 (derive feature) - Serialization for all info structs and JSON output
 - serde_json 1 - `--json` output mode (`src/main.rs:41`)
 - anyhow 1 - Result type for K8s client operations (`src/k8s/client.rs`)
-- thiserror 2 - Custom error enum in `src/error.rs`
 - cargo build / cargo clippy / cargo test (standard Cargo toolchain)
 - No custom build scripts or proc-macros beyond derive macros
 ## Key Dependencies
@@ -79,15 +81,14 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - `ignore` 0.4 - Gitignore-aware filesystem walking, used by every scanner module
 - `yaml-rust2` 0.9 - YAML parsing for Helm Chart.yaml, workflow names, compose files
 - `owo-colors` 4 - Terminal color output with truecolor support (`src/display.rs`)
-- `terminal_size` 0.4 - Auto-detect terminal width for layout decisions (`src/main.rs:95-98`)
+- `terminal_size` 0.4 - Auto-detect terminal width for layout decisions (`src/main.rs`)
 - `regex` 1 - Terraform provider extraction (`src/iac/terraform.rs`), Dockerfile FROM parsing (`src/container/docker.rs`)
 - `toml` 0.8 - Config file parsing (`src/config_file.rs`)
-- `chrono` 0.4 - Listed as dependency but not directly imported in source (may be transitive)
 ## Configuration
 - Optional config file at `~/.config/opsfetch/config.toml` (`src/config_file.rs`)
 - Respects `XDG_CONFIG_HOME` env var for config path
 - Config sections: `[sections]` (toggle kubernetes/iac/cicd/containers/gitops/loc), `[display]` (minimal, no_color)
-- `NO_COLOR` - Respected for disabling color output (`src/display.rs:13`)
+- `NO_COLOR` - Respected for disabling color output (`src/main.rs`)
 - `XDG_CONFIG_HOME` - Config directory override (`src/config_file.rs:65`)
 - `HOME` - Fallback config path (`src/config_file.rs:69`)
 - `KUBECONFIG` - Standard kubeconfig (used implicitly by `kube` crate)
@@ -98,13 +99,13 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 ## Platform Requirements
 - Rust 2021 edition (requires rustc 1.56+ minimum, uses `LazyLock` requiring 1.80+)
 - No platform-specific code beyond terminal size detection
-- Kubeconfig required only if K8s scanning enabled (skippable with `--no-k8s`)
+- Kubeconfig required only for `--live`
 - Single static binary, no runtime dependencies
 - Linux/macOS/Windows compatible (standard Rust portability)
 - Terminal with truecolor support recommended for full color display
 ## Concurrency Model
-- K8s live queries run as `tokio::spawn` (async, network I/O) in `src/scanner.rs:76`
-- All filesystem scanners run as `tokio::task::spawn_blocking` (CPU-bound, blocking I/O) in `src/scanner.rs:82-100`
+- K8s live queries run in `scan_cluster` with a timeout, only with `--live` (`src/scanner.rs`)
+- All filesystem scanners run as `tokio::task::spawn_blocking` (CPU-bound, blocking I/O) through `run_if` in `src/scanner.rs`
 - Results joined after all tasks complete; `ScanResult` assembled synchronously
 <!-- GSD:stack-end -->
 
@@ -127,7 +128,7 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - Info structs follow `*Info` suffix convention: `K8sInfo`, `GitInfo`, `LocInfo`, `CicdInfo`, `ContainerInfo`, `GitOpsInfo`
 - Sub-info structs use descriptive names: `FluxInfo`, `ArgoCdInfo`, `HelmChartInfo`, `NodeStatus`, `WorkflowInfo`
 - Internal enums use `Kind` suffix: `ToolKind` in `src/loc.rs`
-- Use `SCREAMING_SNAKE_CASE`: `KNOWN_KINDS`, `BAR_W`, `MIN_COLS_FOR_LOGO`, `MAX_CHARTS`
+- Use `SCREAMING_SNAKE_CASE`: `BUILTIN_GROUPS`, `BAR_W`, `MIN_COLS_FOR_LOGO`, `MAX_CHARTS`
 - Logo constants use `LOGO_*` prefix: `LOGO_DEFAULT`, `LOGO_K8S`, `LOGO_ANSIBLE`
 ## Code Style
 - No `.rustfmt.toml` or `rustfmt.toml` present -- uses default `rustfmt` settings
@@ -178,9 +179,9 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - Used on functions to explain purpose: `/// Scan a single YAML document segment for GitOps resource types.`
 - Not used exhaustively -- many functions have no doc comment
 ## Concurrency Pattern
-- K8s collector runs via `tokio::spawn` (truly async, uses kube client)
+- K8s collector is truly async (kube client) and runs inside `tokio::join!`
 - All filesystem collectors run via `tokio::task::spawn_blocking` (CPU/IO bound)
-- Path is shared via `Arc<PathBuf>` cloned per task
+- Each task gets its own copy of the path
 - Results joined with `.await.unwrap_or_default()`
 ## Walker Pattern
 <!-- GSD:conventions-end -->
@@ -215,15 +216,9 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - Contains: `render()`, `render_focused()`, `render_with_logo()`, color helpers, LOC bar chart, ASCII art logos
 - Depends on: owo-colors, terminal_size, scanner data types
 - Used by: `src/main.rs`
-- Purpose: Unified error type for the crate
-- Location: `src/error.rs`
-- Contains: `OpsfetchError` enum (Kubernetes, Git, Io, Yaml variants), `Result<T>` type alias
-- Depends on: thiserror, kube
-- Used by: Collectors (though most collectors currently use `anyhow::Result` or return `Default` on failure)
 ## Data Flow
 - No persistent state between scans
 - All data is computed fresh each scan cycle
-- Path sharing between tasks uses `Arc<PathBuf>`
 ## Key Abstractions
 - Purpose: Aggregate of all collector outputs for the full scan
 - Definition: `src/scanner.rs` (line 15)
@@ -239,7 +234,7 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - Pattern: All derive `Debug`, `Serialize`, `Default`; fields are simple types (strings, counts, vecs, options)
 - Purpose: Filesystem traversal that respects `.gitignore`
 - Used in: `src/k8s/manifest.rs`, `src/gitops.rs`, `src/loc.rs`, `src/iac/terraform.rs`, `src/iac/ansible.rs`, `src/cicd/github_actions.rs`, `src/container/docker.rs`
-- Pattern: `WalkBuilder::new(root).hidden(false).git_ignore(true).follow_links(false).build()`
+- Pattern: `crate::walk::files(root)`
 ## Entry Points
 - Location: `src/main.rs`
 - Triggers: CLI invocation (`opsfetch`, `opsfetch k8s`, `opsfetch --json`, etc.)
@@ -248,14 +243,12 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - Triggers: Called from `main.rs` for default (no subcommand) mode
 - Responsibilities: Spawn all collectors concurrently, await results, assemble `ScanResult`
 ## Concurrency Model
-- `tokio::spawn()` for async k8s collector (network I/O via kube crate)
+- `tokio::join!` over all collectors, the k8s client among them (`--live` only)
 - `tokio::task::spawn_blocking()` for all filesystem collectors (blocking I/O)
 ## Error Handling
 - `unwrap_or_default()` on all `spawn_blocking` join handles in `src/scanner.rs`
-- `.ok().and_then()` for k8s async spawn in `src/scanner.rs`
 - `let Ok(content) = ... else { continue }` pattern in filesystem walkers to skip unreadable files
-- `eprintln!()` for recoverable errors (e.g., RBAC failures in `src/k8s/client.rs` line 36)
-- `OpsfetchError` in `src/error.rs` exists but is underutilized; most collectors use `anyhow::Result` or silent defaults
+- `eprintln!()` for recoverable errors (e.g., RBAC failures in `src/k8s/client.rs`)
 ## Cross-Cutting Concerns
 <!-- GSD:architecture-end -->
 

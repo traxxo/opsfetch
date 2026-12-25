@@ -1,231 +1,95 @@
 # opsfetch
 
-**Instant, beautiful visibility into what technologies a GitOps/homelab repository uses — at a glance from the terminal.**
+**neofetch for GitOps and homelab repositories.** Run it in a repo and see its whole ops stack at a glance: Kubernetes, Flux, ArgoCD, Helm, Terraform, Ansible, GitHub Actions, Docker and Git.
 
-A neofetch/onefetch-inspired CLI tool that inspects a repository and displays a summary of its ops stack. Built in Rust with concurrent scanning via Tokio.
+![opsfetch in an example homelab repository](docs/overview.png)
 
-```
-         ╱▔▔▔▔▔▔▔╲
-       ╱▔▔▔╲   ╱▔▔▔╲
-      ▕     ▏ ▕     ▏
-  ╱▔▔╲▕  ●  ▏ ▕  ●  ▏╱▔▔╲
- ▕    ▏ ╲   ╱   ╲   ╱ ▕    ▏
-  ╲▄▄╱  ╲   ╱▔▔▔╲   ╱  ╲▄▄╱
-       ▕   ▕  ☸  ▏   ▏
-  ╱▔▔╲  ╱   ╲▄▄▄╱   ╲  ╱▔▔╲
- ▕    ▏ ╱   ╱   ╲   ╲ ▕    ▏
-  ╲▄▄╱▕  ●  ▏ ▕  ●  ▏╲▄▄╱
-      ▕     ▏ ▕     ▏
-       ╲▄▄▄╱   ╲▄▄▄╱
-         ╲▄▄▄▄▄▄▄╱
-      K u b e r n e t e s
+It only reads files. No cluster, no network and no setup needed.
 
-  Manifests                  12
-  Namespaces                 3
-  Requests                   CPU: 4.5 cores, Memory: 8.0 GiB
-  Storage                    PVCs: 2, Total: 100 GiB
-  CRDs                       (4)
-```
+## Install
 
-## Features
-
-- **Full repo scan** — Overview of all 7 supported technologies in a beautiful side-by-side layout with ASCII art logos
-- **Per-technology focused views** — Run `opsfetch <tech>` to dive deep into one technology
-- **File-based scanning** — Fast, offline, no dependencies on live clusters or external services
-- **7 supported technologies** — Kubernetes, Terraform, Ansible, GitHub Actions, Docker, Flux/ArgoCD, Git
-- **JSON output** — Perfect for scripts and CI/CD pipelines
-- **Minimal mode** — Single-column layout for narrow terminals
-- **NO_COLOR support** — Respects `NO_COLOR` env var for accessibility
-- **Concurrent scanning** — All collectors run in parallel via Tokio
-
-## Installation
-
-### From Source
+With [Rust](https://rustup.rs) 1.88 or newer:
 
 ```bash
-git clone https://github.com/yourusername/opsfetch.git
-cd opsfetch
-cargo build --release
-./target/release/opsfetch
+cargo install --locked --git https://github.com/traxxo/opsfetch
 ```
 
-### Requirements
-
-- Rust 1.80+ (for `LazyLock` in collectors)
-- Git (for repo info scanning)
-
-## Usage
-
-### Full Scan
+## Use
 
 ```bash
-opsfetch                  # Scan current directory
-opsfetch --path /some/repo   # Scan a specific repo
+opsfetch                     # the repository you are in
+opsfetch --path ~/homelab    # another one
+opsfetch k8s                 # one technology in detail
 ```
 
-### Per-Technology Focused Views
+Every technology has its own view and logo:
 
-```bash
-opsfetch k8s              # Kubernetes focus (manifest counts, resources, namespaces, etc.)
-opsfetch tf               # Terraform focus (files, providers, modules)
-opsfetch ansible          # Ansible focus (roles, playbooks, task files)
-opsfetch gha              # GitHub Actions focus (workflows, CodeQL, secret scanning)
-opsfetch docker           # Docker focus (Dockerfiles, base images, compose)
-opsfetch flux             # GitOps focus (Flux CD, ArgoCD, Helm charts)
-opsfetch git              # Git focus (branch, commits, repo size)
-```
+![The eight logos](docs/logos.png)
 
-Aliases work too:
-```bash
-opsfetch k8s              # Same as opsfetch kubernetes
-opsfetch tf               # Same as opsfetch terraform
-```
+| Command | Shows |
+| --- | --- |
+| `opsfetch kubernetes` (`k8s`) | resource kinds, namespaces, CPU and memory requests, storage, custom kinds, images |
+| `opsfetch terraform` (`tf`) | files, modules, providers |
+| `opsfetch ansible` | roles, playbooks, task files |
+| `opsfetch github-actions` (`gha`) | workflows, CodeQL, secret scanning |
+| `opsfetch docker` | Dockerfiles, base images, compose images |
+| `opsfetch gitops` (`flux`, `argocd`, `argo`) | Flux and ArgoCD resources, Helm charts |
+| `opsfetch git` | branch, last commit, size of the history, number of commits |
 
-### Output Formats
+### Options
 
-```bash
-opsfetch --json           # JSON output (works with tech views too)
-opsfetch --minimal        # Single-column layout
-opsfetch k8s --json       # JSON for specific tech view
-NO_COLOR=1 opsfetch       # Disable colors
-```
+| Option | Effect |
+| --- | --- |
+| `-p`, `--path <PATH>` | folder to scan, default is the current one |
+| `--json` | print everything as JSON, also for a single technology |
+| `--minimal` | one column without the logo; automatic below 90 columns |
+| `--no-color` | plain text; automatic in a pipe or with `NO_COLOR` set |
+| `--watch` | scan again every 5 seconds, or every `--interval <SECONDS>` |
+| `--live` | also ask your cluster, see below |
 
-### Performance
+### Live cluster
 
-```bash
-opsfetch --no-k8s         # Skip live K8s cluster check (faster)
-opsfetch --watch          # Watch mode: re-scan every 5 seconds
-opsfetch --interval 10    # Custom refresh interval
-```
+`opsfetch --live` adds the state of the cluster in your current kubeconfig context to the full scan: how many nodes are ready, and which pods crash or wait. It only lists nodes and pods and changes nothing. Without `--live`, opsfetch never contacts a cluster.
+
+With `--json`, the output then holds the context name, the address of the cluster and the names of nodes and pods. Look at it before you share it.
+
+## How it counts
+
+- Files that git ignores are left out, and so are `.terraform` and `node_modules`.
+- Requests and storage are the sums of what the manifests say. Replicas are not multiplied, and init containers do not count.
+- Helm templates count as resources, but their values are not known without Helm, so they add nothing to the sums.
+- `kustomization.yaml` files do not count as resources, because they never reach the cluster.
+- Secret scanning means that a workflow uses gitleaks, TruffleHog, ggshield or detect-secrets.
 
 ## Configuration
 
-Optional config file at `~/.config/opsfetch/config.toml`:
+Optional, in `~/.config/opsfetch/config.toml`. These are the defaults:
 
 ```toml
 [display]
 minimal = false
 no_color = false
+
+# Parts of the full scan
+[sections]
+kubernetes = true
+gitops = true
+iac = true
+cicd = true
+containers = true
+loc = true
 ```
-
-## What Each View Shows
-
-### Kubernetes
-- **Manifests** — Total count of resources
-- **Resources** — Top resource kinds by count
-- **Namespaces** — List of namespaces (capped at 8)
-- **Requests** — CPU and memory totals
-- **Storage** — PVC count and total size
-- **CRDs** — Custom resource definitions (capped at 8)
-- **Images** — Container images used (capped at 8)
-
-### Terraform
-- **TF Files** — Count of .tf files
-- **Modules** — Count of module blocks
-- **Providers** — List of providers used (capped at 8)
-
-### Ansible
-- **Task Files** — Count of task files
-- **Roles** — Count and names of roles (capped at 8)
-- **Playbooks** — Count and paths of playbooks (capped at 8)
-
-### GitHub Actions
-- **Workflows** — Count and names
-- **CodeQL** — Presence in workflows
-- **Secret Scanning** — Presence in workflows
-
-### Docker
-- **Dockerfiles** — Count
-- **Base Images** — Deduplicated list (capped at 8)
-- **Compose** — Presence and image count
-
-### GitOps (Flux/ArgoCD)
-- **Flux CD** — Kustomizations, Helm releases, repositories
-- **ArgoCD** — Applications, auto-sync status
-- **Helm** — Chart count
-
-### Git
-- **Branch** — Current branch
-- **Last Commit** — Relative time
-- **Size** — Repository size
-- **Commits** — Total commit count
-
-## Architecture
-
-```
-┌─ main.rs (CLI entry)
-├─ config.rs (clap derive)
-├─ scanner.rs (Tokio fan-out)
-│  ├─ k8s/ (manifest parsing)
-│  ├─ iac/ (terraform, ansible)
-│  ├─ cicd/ (github actions)
-│  ├─ container/ (docker)
-│  ├─ gitops.rs (flux, argocd, helm)
-│  └─ git/ (gix revision walking)
-├─ display.rs (full scan rendering)
-├─ display_sub.rs (tech view rendering)
-└─ art.rs (7 ASCII art logos)
-```
-
-All collectors:
-- Run concurrently (K8s via `tokio::spawn`, filesystem via `spawn_blocking`)
-- Return serializable `*Info` structs (`#[derive(Serialize)]`)
-- Support JSON output via serde
-
-## Performance
-
-- **Full scan:** ~400-500ms on typical homelab repos (2-3 K8s manifests, 10-20 TF files, etc.)
-- **Tech views:** ~50-150ms (file-based only, no network)
-- **Binary size:** ~8-10 MB (stripped release build)
-- **Memory:** ~5-10 MB typical usage
 
 ## Development
 
 ```bash
-cargo build                 # Debug build
-cargo build --release       # Optimized release
-cargo test                  # Run tests
-cargo clippy                # Lint
-cargo run -- --help         # Show options
+cargo test                  # runs opsfetch on tests/fixtures/homelab
+cargo clippy --all-targets
+python3 art/build.py        # redraw the logos, needs rsvg-convert and Pillow
 ```
 
-The project uses:
-- **tokio** — Async runtime
-- **clap** — CLI parsing
-- **serde/serde_json** — Serialization
-- **owo-colors** — Terminal colors
-- **gix** — Git operations
-- **kube** — K8s API (optional, only for live cluster checks)
-- **yaml-rust2** — YAML parsing
-- **regex** — Pattern matching
-
-## Compatibility
-
-- **Platforms:** Linux, macOS, Windows (Rust portability)
-- **Kubeconfig:** Auto-detected, optional (skip with `--no-k8s`)
-- **Terminal:** Truecolor recommended, auto-falls back to minimal if <90 cols
-- **Git:** Compatible with any git repository
-
-## Roadmap
-
-See `.planning/ROADMAP.md` for milestone planning.
-
-**v1.0 (shipped):** Per-technology focused views with ASCII art logos and enriched file-based stats.
-
-**v2.0 (planned):** Cross-technology dependency mapping, trend analysis, additional technologies (Pulumi, Kustomize).
-
-## Contributing
-
-Contributions welcome! Please:
-1. Check `.planning/` for roadmap context
-2. Read `CLAUDE.md` for architecture and conventions
-3. Run `cargo clippy` before submitting
-4. Test with `cargo test`
+The logos are drawn in [`art/build.py`](art/build.py) and stored as pixel maps in `src/art_data.rs`. opsfetch turns them into block characters and adds the gradients when it prints them. Terminals without 24-bit colour get the nearest of the 256 standard colours.
 
 ## License
 
-MIT
-
----
-
-**Built with Rust, Tokio, and a lot of ASCII art. Perfect for GitOps repositories and homelabs.**
+[MIT](LICENSE). The technology logos belong to their owners; the versions here are redrawn for the terminal.
