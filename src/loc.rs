@@ -179,7 +179,7 @@ fn templates_parent(path: &Path) -> Option<std::path::PathBuf> {
     None
 }
 
-fn count_non_blank_lines(path: &Path) -> usize {
+pub(crate) fn count_non_blank_lines(path: &Path) -> usize {
     std::fs::read_to_string(path)
         .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
         .unwrap_or(0)

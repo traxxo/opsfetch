@@ -3,7 +3,7 @@
 pkgname=opsfetch
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='neofetch for GitOps and homelab repositories'
+pkgdesc='neofetch for your system, your repositories and their ops stack'
 arch=('x86_64' 'aarch64')
 url='https://github.com/traxxo/opsfetch'
 license=('MIT')

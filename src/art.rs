@@ -40,6 +40,17 @@ impl Logo {
         self.pixels.len().div_ceil(2)
     }
 
+    /// The colour for text next to the logo.
+    pub(crate) fn main_color(&self) -> crate::display::C {
+        let (r, g, b) = self.main_rgb();
+        crate::display::C::Logo(r, g, b)
+    }
+
+    pub(crate) fn main_rgb(&self) -> (u8, u8, u8) {
+        let rgb = self.inks.first().map_or(0xFFFFFF, |ink| ink.from);
+        ((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+    }
+
     /// Render to one string per terminal row, each `width()` columns wide.
     pub fn render(&self, use_color: bool) -> Vec<String> {
         (0..self.height())
@@ -146,9 +157,12 @@ fn sgr(layer: u8, rgb: u32) -> String {
 mod tests {
     use super::*;
 
-    const ALL: [&Logo; 8] = [
+    const ALL: [&Logo; 24] = [
         &LOGO_DEFAULT, &LOGO_K8S, &LOGO_TERRAFORM, &LOGO_ANSIBLE,
         &LOGO_GITHUB_ACTIONS, &LOGO_DOCKER, &LOGO_GITOPS, &LOGO_GIT,
+        &LOGO_LINUX, &LOGO_ARCH, &LOGO_DEBIAN, &LOGO_UBUNTU, &LOGO_FEDORA,
+        &LOGO_NIXOS, &LOGO_ALPINE, &LOGO_MANJARO, &LOGO_MACOS,
+        &LOGO_RUST, &LOGO_PYTHON, &LOGO_GO, &LOGO_JAVASCRIPT, &LOGO_TYPESCRIPT, &LOGO_C, &LOGO_PC,
     ];
 
     #[test]
