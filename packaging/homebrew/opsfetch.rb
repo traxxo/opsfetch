@@ -3,7 +3,7 @@
 class Opsfetch < Formula
   desc "Neofetch for your system, your repositories and their ops stack"
   homepage "https://github.com/traxxo/opsfetch"
-  url "https://github.com/traxxo/opsfetch/archive/refs/tags/v0.1.0.tar.gz"
+  url "https://github.com/traxxo/opsfetch/archive/refs/tags/v0.2.0.tar.gz"
   sha256 "FILL_IN_AFTER_THE_RELEASE"
   license "MIT"
 
