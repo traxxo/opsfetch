@@ -11,6 +11,9 @@ cargo run -- --help            # show CLI options
 cargo run -- --path /some/repo # scan a specific repo
 cargo run -- --json            # JSON output
 cargo run -- --live            # also ask the live k8s cluster
+cargo run -- os                # this machine (neofetch)
+cargo run -- pc                # its hardware
+cargo run -- repo              # the repository as a project (onefetch)
 python3 art/build.py           # redraw the logos into src/art_data.rs
 cargo test                     # run tests
 cargo clippy                   # lint
@@ -27,7 +30,7 @@ cargo clippy                   # lint
 4. `--json` flag bypasses display and serialises `ScanResult` directly with serde
 
 **Collector modules** (each returns its own `*Info` struct, all `#[derive(Serialize, Default)]`):
-- `walk.rs` — the one file walker for all collectors; skips `.git`, `.terraform`, `node_modules`
+- `walk.rs` — the one file walker for all collectors; skips `.git`, `.terraform`, `node_modules` and nested git worktrees
 - `manifest.rs` — splits YAML into Kubernetes resources; used by `k8s/`, `gitops.rs` and `loc.rs`
 - `k8s/` — `manifest.rs` counts resources in files; `client.rs` asks the live cluster via `kube` (only with `--live`)
 - `iac/` — filesystem scan: `terraform/` (counts `.tf` files, extracts `required_providers`), `ansible/` (detects roles dirs and playbook YAMLs)
@@ -36,10 +39,13 @@ cargo clippy                   # lint
 - `gitops.rs` — walks YAML files, detects Flux (`toolkit.fluxcd.io`) and ArgoCD (`argoproj.io`) resources by `apiVersion`/`kind`, parses Helm `Chart.yaml`
 - `git/` — uses `gix` to read branch name, last commit time (formatted as relative), and repo size
 - `loc.rs` — counts lines of code by language category with colour assignments for the bar chart
+- `os/` — this machine: `linux.rs` reads /proc and /sys, `macos.rs` asks system programs, `packages.rs` counts packages, `pc.rs` reads the hardware for `opsfetch pc`. Both systems compile everywhere, `cfg!` picks one
+- `repo/` — the repository as a project: `history.rs` (gix: authors, tags, status), `languages.rs` (lines per language), `facts.rs` (license, dependencies)
+
+`display_os.rs`, `display_pc.rs`, `display_repo.rs` and `display_gitops.rs` build the text for these views. `frame.rs` draws the frames for all views; `frame_lines` there turns the plain lines of the others into frames. Without an ops stack, `main.rs` falls back to one of them (`other_view`); `--json` never does.
 
 **Config precedence:** CLI flags > `~/.config/opsfetch/config.toml` > defaults. The config file can toggle sections (kubernetes, iac, cicd, containers, gitops, loc) and display options (minimal, no_color).
 
-<!-- GSD:project-start source:PROJECT.md -->
 ## Project
 
 **opsfetch**
@@ -53,9 +59,7 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - **Tech stack**: Rust, Tokio, clap, owo-colors — stay within existing dependencies
 - **Binary size**: ASCII art hardcoded in binary — keep logos reasonable size
 - **Compatibility**: Must not break existing CLI interface (positional arg is additive)
-<!-- GSD:project-end -->
 
-<!-- GSD:stack-start source:codebase/STACK.md -->
 ## Technology Stack
 
 ## Languages
@@ -77,7 +81,7 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 ## Key Dependencies
 - `kube` 0.98 (client feature) - Live Kubernetes cluster API queries (`src/k8s/client.rs`)
 - `k8s-openapi` 0.24 (v1_30 feature) - K8s resource type definitions (Node, Pod)
-- `gix` 0.72 (revision feature, default-features=false) - Git repository inspection (`src/git/repo.rs`)
+- `gix` 0.72 (revision, status and mailmap features, default-features=false) - Git repository inspection (`src/git/repo.rs`)
 - `ignore` 0.4 - Gitignore-aware filesystem walking, used by every scanner module
 - `yaml-rust2` 0.9 - YAML parsing for Helm Chart.yaml, workflow names, compose files
 - `owo-colors` 4 - Terminal color output with truecolor support (`src/display.rs`)
@@ -107,9 +111,7 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - K8s live queries run in `scan_cluster` with a timeout, only with `--live` (`src/scanner.rs`)
 - All filesystem scanners run as `tokio::task::spawn_blocking` (CPU-bound, blocking I/O) through `run_if` in `src/scanner.rs`
 - Results joined after all tasks complete; `ScanResult` assembled synchronously
-<!-- GSD:stack-end -->
 
-<!-- GSD:conventions-start source:CONVENTIONS.md -->
 ## Conventions
 
 ## Naming Patterns
@@ -184,9 +186,7 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - Each task gets its own copy of the path
 - Results joined with `.await.unwrap_or_default()`
 ## Walker Pattern
-<!-- GSD:conventions-end -->
 
-<!-- GSD:architecture-start source:ARCHITECTURE.md -->
 ## Architecture
 
 ## Pattern Overview
@@ -250,24 +250,3 @@ A neofetch/onefetch-inspired CLI tool that inspects a GitOps/homelab repository 
 - `let Ok(content) = ... else { continue }` pattern in filesystem walkers to skip unreadable files
 - `eprintln!()` for recoverable errors (e.g., RBAC failures in `src/k8s/client.rs`)
 ## Cross-Cutting Concerns
-<!-- GSD:architecture-end -->
-
-<!-- GSD:workflow-start source:GSD defaults -->
-## GSD Workflow Enforcement
-
-Before using Edit, Write, or other file-changing tools, start work through a GSD command so planning artifacts and execution context stay in sync.
-
-Use these entry points:
-- `/gsd:quick` for small fixes, doc updates, and ad-hoc tasks
-- `/gsd:debug` for investigation and bug fixing
-- `/gsd:execute-phase` for planned phase work
-
-Do not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.
-<!-- GSD:workflow-end -->
-
-<!-- GSD:profile-start -->
-## Developer Profile
-
-> Profile not yet configured. Run `/gsd:profile-user` to generate your developer profile.
-> This section is managed by `generate-claude-profile` -- do not edit manually.
-<!-- GSD:profile-end -->

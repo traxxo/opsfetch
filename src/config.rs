@@ -2,12 +2,14 @@ use clap::Parser;
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
-#[command(name = "opsfetch", version, about = "neofetch for GitOps and homelab repositories")]
+#[command(name = "opsfetch", version, about = "neofetch for your system, your repositories and their ops stack")]
 pub struct Cli {
-    /// Technology to inspect (kubernetes/k8s, terraform/tf, ansible,
+    /// What to show: os (this system), pc (its hardware), repo (languages,
+    /// authors, license),
+    /// or one technology (kubernetes/k8s, terraform/tf, ansible,
     /// github-actions/gha, docker, gitops/flux/argocd/argo, git).
-    /// Omit for full scan.
-    #[arg(index = 1, value_name = "TECH")]
+    /// Omit for the ops stack of the repository.
+    #[arg(index = 1, value_name = "VIEW")]
     pub tech: Option<String>,
 
     /// Path to the repository root (defaults to current directory)

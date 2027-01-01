@@ -3,7 +3,12 @@ mod art_data;
 mod config;
 mod config_file;
 mod display;
+mod display_os;
+mod display_pc;
+mod display_repo;
+mod display_gitops;
 mod display_sub;
+mod frame;
 mod scanner;
 
 mod k8s;
@@ -14,6 +19,8 @@ mod git;
 mod gitops;
 mod loc;
 mod manifest;
+mod os;
+mod repo;
 mod walk;
 
 use clap::Parser;
@@ -31,6 +38,9 @@ enum TechKind {
     Docker,
     GitOps,
     Git,
+    Os,
+    Pc,
+    Repo,
 }
 
 fn resolve_tech(s: &str) -> Option<TechKind> {
@@ -42,6 +52,9 @@ fn resolve_tech(s: &str) -> Option<TechKind> {
         "docker"                              => Some(TechKind::Docker),
         "gitops" | "flux" | "argocd" | "argo" => Some(TechKind::GitOps),
         "git"                                 => Some(TechKind::Git),
+        "os" | "system"                       => Some(TechKind::Os),
+        "pc" | "hardware" | "hw"              => Some(TechKind::Pc),
+        "repo" | "repository"                 => Some(TechKind::Repo),
         _                                     => None,
     }
 }
@@ -85,14 +98,51 @@ async fn main() {
 /// Scan once and return the text to print.
 async fn run(kind: Option<TechKind>, cli: &Cli, sections: &SectionConfig, opts: &RenderOpts) -> String {
     match kind {
+        None if is_plain_home(cli) => {
+            let (result, logo) = focused_scan(TechKind::Os, cli).await;
+            display_sub::render_focused(&result, logo, opts)
+        }
         None => {
             let result = scanner::run_all_scans(cli, sections).await;
-            if cli.json { to_json(&result) } else { display::render(&result, opts) }
+            if cli.json {
+                return to_json(&result);
+            }
+            // Without an ops stack another view says more
+            let other = if result.has_ops() { None } else { other_view(&result, cli) };
+            match other {
+                Some(kind) => {
+                    let (result, logo) = focused_scan(kind, cli).await;
+                    display_sub::render_focused(&result, logo, opts)
+                }
+                None => display::render(&result, opts),
+            }
         }
         Some(kind) => {
             let (result, logo) = focused_scan(kind, cli).await;
             if cli.json { to_json(&result) } else { display_sub::render_focused(&result, logo, opts) }
         }
+    }
+}
+
+/// Whether opsfetch was simply started in the home folder. Reading all of it would
+/// take long and find the ops stacks of every project in there.
+fn is_plain_home(cli: &Cli) -> bool {
+    !cli.json
+        && !cli.live
+        && cli.path.as_os_str() == "."
+        && std::env::var_os("HOME").is_some_and(|home| std::env::current_dir().is_ok_and(|dir| dir == *home))
+        && !std::path::Path::new(".git").exists()
+}
+
+/// The view for a place without an ops stack: the repository if it is one, or else
+/// this machine, but only if no folder was asked for.
+fn other_view(result: &scanner::ScanResult, cli: &Cli) -> Option<TechKind> {
+    if result.git.repo_size_kb.is_some() {
+        Some(TechKind::Repo)
+    } else if cli.path.as_os_str() == "." {
+        Some(TechKind::Os)
+    } else {
+        None
     }
 }
 
@@ -111,7 +161,12 @@ fn print_output(text: &str) {
 }
 
 fn unknown_tech(raw: &str) -> ! {
-    eprintln!("opsfetch: unknown technology '{raw}'");
+    eprintln!("opsfetch: unknown view '{raw}'");
+    eprintln!();
+    eprintln!("Views:");
+    eprintln!("  os          (system)");
+    eprintln!("  pc          (hardware, hw)");
+    eprintln!("  repo        (repository)");
     eprintln!();
     eprintln!("Supported technologies:");
     eprintln!("  kubernetes  (k8s)");
@@ -133,6 +188,17 @@ async fn focused_scan(kind: TechKind, cli: &Cli) -> (scanner::FocusedResult, &'s
         TechKind::Docker        => (scanner::scan_docker(cli).await,         &art::LOGO_DOCKER),
         TechKind::GitOps        => (scanner::scan_gitops(cli).await,         &art::LOGO_GITOPS),
         TechKind::Git           => (scanner::scan_git(cli).await,            &art::LOGO_GIT),
+        TechKind::Pc            => (scanner::scan_pc().await,                &art::LOGO_PC),
+        TechKind::Os => {
+            let result = scanner::scan_os().await;
+            let logo   = display_os::logo(&result);
+            (result, logo)
+        }
+        TechKind::Repo => {
+            let result = scanner::scan_repo(cli).await;
+            let logo   = display_repo::logo(&result);
+            (result, logo)
+        }
     }
 }
 

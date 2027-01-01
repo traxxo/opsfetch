@@ -61,6 +61,13 @@ impl RepoFile {
     }
 }
 
+/// Whether a folder is another worktree of a repository, so a second copy of its files.
+/// A submodule also has a `.git` file, but that one points to `modules`.
+fn is_worktree(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join(".git"))
+        .is_ok_and(|link| link.starts_with("gitdir:") && link.contains("/worktrees/"))
+}
+
 /// All regular files below `root` that git does not ignore, sorted by path.
 pub fn files(root: &Path) -> impl Iterator<Item = RepoFile> + '_ {
     WalkBuilder::new(root)
@@ -69,7 +76,8 @@ pub fn files(root: &Path) -> impl Iterator<Item = RepoFile> + '_ {
         .follow_links(false)
         .sort_by_file_name(|a, b| a.cmp(b))
         .filter_entry(|e| {
-            e.depth() == 0 || !SKIPPED_DIRS.iter().any(|dir| e.file_name() == *dir)
+            e.depth() == 0
+                || !(SKIPPED_DIRS.iter().any(|dir| e.file_name() == *dir) || is_worktree(e.path()))
         })
         .build()
         .flatten()

@@ -2,12 +2,12 @@
 name = "opsfetch"
 version = "0.1.0"
 edition = "2021"
-description = "neofetch for GitOps and homelab repositories: see the ops stack of a repo at a glance"
+description = "neofetch for your system, your repositories and their ops stack, in one tool"
 license = "MIT"
 rust-version = "1.88"
 repository = "https://github.com/traxxo/opsfetch"
 readme = "README.md"
-keywords = ["gitops", "homelab", "kubernetes", "neofetch", "cli"]
+keywords = ["gitops", "homelab", "neofetch", "onefetch", "cli"]
 categories = ["command-line-utilities"]
 exclude = ["/art", "/docs", "/packaging", "/tests", "/.github", "/CLAUDE.md"]
 
@@ -21,7 +21,7 @@ clap        = { version = "4",    features = ["derive"] }
 kube        = { version = "0.98", features = ["client"] }
 k8s-openapi = { version = "0.24", features = ["v1_30"] }
 ignore      = "0.4"
-gix         = { version = "0.72", default-features = false, features = ["revision"] }
+gix         = { version = "0.72", default-features = false, features = ["revision", "status", "mailmap"] }
 yaml-rust2  = "0.9"
 regex       = "1"
 serde       = { version = "1",    features = ["derive"] }

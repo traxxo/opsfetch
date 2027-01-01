@@ -12,6 +12,8 @@ use crate::{
     iac::{AnsibleInfo, IacInfo, TerraformInfo},
     k8s::{K8sInfo, K8sManifestInfo},
     loc::LocInfo,
+    os::{pc::PcInfo, OsInfo},
+    repo::RepoInfo,
 };
 
 const CLUSTER_TIMEOUT: Duration = Duration::from_secs(8);
@@ -31,6 +33,22 @@ pub struct ScanResult {
     pub scan_ms:   u64,
 }
 
+impl ScanResult {
+    /// Whether there is anything of an ops stack. Scripts and plain YAML alone are none.
+    pub fn has_ops(&self) -> bool {
+        self.k8s.is_some()
+            || !self.k8s_manifests.resource_counts.is_empty()
+            || self.iac.terraform.is_some()
+            || self.iac.ansible.is_some()
+            || !self.cicd.workflows.is_empty()
+            || self.container.dockerfile_count > 0
+            || self.container.has_compose
+            || self.gitops.flux.is_some()
+            || self.gitops.argocd.is_some()
+            || !self.gitops.helm_charts.is_empty()
+    }
+}
+
 /// Result type for focused single-technology scans.
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", content = "data")]
@@ -42,6 +60,9 @@ pub enum FocusedResult {
     Terraform(Option<TerraformInfo>),
     Docker(ContainerInfo),
     Git(GitInfo),
+    Os(Box<OsInfo>),
+    Pc(Box<PcInfo>),
+    Repo(Option<Box<RepoInfo>>),
 }
 
 pub async fn scan_k8s(cli: &Cli) -> FocusedResult {
@@ -70,6 +91,18 @@ pub async fn scan_docker(cli: &Cli) -> FocusedResult {
 
 pub async fn scan_git(cli: &Cli) -> FocusedResult {
     FocusedResult::Git(run_if(true, &cli.path, crate::git::collect).await)
+}
+
+pub async fn scan_repo(cli: &Cli) -> FocusedResult {
+    FocusedResult::Repo(run_if(true, &cli.path, crate::repo::collect).await.map(Box::new))
+}
+
+pub async fn scan_os() -> FocusedResult {
+    FocusedResult::Os(Box::new(tokio::task::spawn_blocking(crate::os::collect).await.unwrap_or_default()))
+}
+
+pub async fn scan_pc() -> FocusedResult {
+    FocusedResult::Pc(Box::new(tokio::task::spawn_blocking(crate::os::pc::collect).await.unwrap_or_default()))
 }
 
 /// Run a file collector on a blocking thread, or return the empty result if its section is off.

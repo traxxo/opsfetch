@@ -1,25 +1,35 @@
 use crate::{
     art::Logo,
     display::{dim_line, format_cores, format_kib, format_memory, hdr, kv, render_with_logo, C, RenderOpts},
+    display_gitops::build_gitops_info,
+    display_os::build_os_info,
+    display_pc::build_pc_info,
+    display_repo::build_repo_info,
+    frame::frame_lines,
     scanner::FocusedResult,
 };
 
 const LIST_CAP: usize = 8;
 
 pub fn render_focused(result: &FocusedResult, logo: &Logo, opts: &RenderOpts) -> String {
-    render_with_logo(logo, &build_focused_info(result, opts.color), opts)
+    render_with_logo(logo, &build_focused_info(result, logo, opts), opts)
 }
 
-fn build_focused_info(result: &FocusedResult, uc: bool) -> Vec<String> {
-    match result {
+fn build_focused_info(result: &FocusedResult, logo: &Logo, opts: &RenderOpts) -> Vec<String> {
+    let uc = opts.color;
+    let lines = match result {
+        FocusedResult::GitOps(info)        => return build_gitops_info(info, logo, opts),
+        FocusedResult::Os(info)            => return build_os_info(info, logo, opts),
+        FocusedResult::Pc(info)            => return build_pc_info(info, logo, opts),
+        FocusedResult::Repo(info)          => return build_repo_info(info.as_deref(), logo, opts),
         FocusedResult::K8s(info)           => build_k8s_detail(info, uc),
         FocusedResult::Ansible(info)       => build_ansible_detail(info, uc),
-        FocusedResult::GitOps(info)        => build_gitops_detail(info, uc),
         FocusedResult::GithubActions(info) => build_github_actions_detail(info, uc),
         FocusedResult::Terraform(info)     => build_terraform_detail(info, uc),
         FocusedResult::Docker(info)        => build_docker_detail(info, uc),
         FocusedResult::Git(info)           => build_git_detail(info, uc),
-    }
+    };
+    frame_lines(lines, logo, opts)
 }
 
 // ── List cap helper ───────────────────────────────────────────────────────────
@@ -58,7 +68,7 @@ fn build_k8s_detail(k8s: &crate::k8s::K8sManifestInfo, uc: bool) -> Vec<String> 
     sorted.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
     let show_kinds = sorted.len().min(6);
     for (kind, count) in &sorted[..show_kinds] {
-        v.push(kv(&format!("    {}", kind), &count.to_string(), uc, C::Blue));
+        v.push(format!("  {count:>5}  {kind}"));
     }
     if sorted.len() > 6 {
         v.push(dim_line(&format!("    ...and {} more kinds", sorted.len() - 6), uc));
@@ -157,51 +167,6 @@ fn build_ansible_detail(ansible: &Option<crate::iac::AnsibleInfo>, uc: bool) -> 
         }
     } else {
         v.push(kv("  Playbooks", "0", uc, C::Purple));
-    }
-
-    v
-}
-
-// ── GitOps ────────────────────────────────────────────────────────────────────
-
-fn build_gitops_detail(gitops: &crate::gitops::GitOpsInfo, uc: bool) -> Vec<String> {
-    let mut v: Vec<String> = Vec::new();
-    v.push(hdr("GitOps", uc, C::Blue));
-
-    if gitops.flux.is_none() && gitops.argocd.is_none() && gitops.helm_charts.is_empty() {
-        v.push(dim_line("  Not detected in this repository", uc));
-        v.push(dim_line("  Tip: opsfetch looks for Flux CD (toolkit.fluxcd.io) and", uc));
-        v.push(dim_line("  ArgoCD (argoproj.io) resources in YAML files", uc));
-        return v;
-    }
-
-    if let Some(flux) = &gitops.flux {
-        v.push(hdr("  Flux CD", uc, C::Blue));
-        v.push(kv("    Kustomizations",   &flux.kustomizations.to_string(),   uc, C::Blue));
-        v.push(kv("    Helm Releases",    &flux.helm_releases.to_string(),    uc, C::Blue));
-        v.push(kv("    Git Repositories", &flux.git_repositories.to_string(), uc, C::Blue));
-        v.push(kv("    Helm Repositories",&flux.helm_repositories.to_string(),uc, C::Blue));
-        v.push(kv("    OCI Repositories", &flux.oci_repositories.to_string(), uc, C::Blue));
-
-        let total_sources = flux.git_repositories + flux.helm_repositories + flux.oci_repositories;
-        v.push(String::new());
-        v.push(kv("    Total Sources", &total_sources.to_string(), uc, C::Blue));
-    }
-
-    if let Some(argo) = &gitops.argocd {
-        v.push(String::new());
-        v.push(hdr("  ArgoCD", uc, C::Blue));
-        v.push(kv("    Applications",   &argo.applications.to_string(),    uc, C::Blue));
-        v.push(kv("    ApplicationSets",&argo.application_sets.to_string(),uc, C::Blue));
-        if argo.applications > 0 {
-            let s = format!("{} / {}", argo.auto_sync_count, argo.applications);
-            v.push(kv("    Auto-Sync", &s, uc, C::Blue));
-        }
-    }
-
-    if !gitops.helm_charts.is_empty() {
-        v.push(String::new());
-        v.push(kv("  Helm Charts", &gitops.helm_charts.len().to_string(), uc, C::Blue));
     }
 
     v

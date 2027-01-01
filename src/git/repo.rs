@@ -18,7 +18,7 @@ pub fn collect(root: &Path) -> GitInfo {
     GitInfo { branch, last_commit_relative, repo_size_kb, commit_count }
 }
 
-fn get_branch(repo: &gix::Repository) -> Option<String> {
+pub(crate) fn get_branch(repo: &gix::Repository) -> Option<String> {
     repo.head_name()
         .ok()
         .flatten()
@@ -28,8 +28,12 @@ fn get_branch(repo: &gix::Repository) -> Option<String> {
 fn get_last_commit_relative(repo: &gix::Repository) -> Option<String> {
     let commit = repo.head_commit().ok()?;
     let time   = commit.time().ok()?;
-    let secs   = time.seconds;
-    let now    = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    format_age(time.seconds)
+}
+
+/// Seconds since 1970 as the time that has passed since then.
+pub(crate) fn format_age(secs: i64) -> Option<String> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
     Some(format_relative(now - secs))
 }
 
@@ -58,7 +62,7 @@ fn get_commit_count(repo: &gix::Repository) -> Option<u64> {
     Some(count)
 }
 
-fn get_git_dir_size_kb(git_dir: &Path) -> Option<u64> {
+pub(crate) fn get_git_dir_size_kb(git_dir: &Path) -> Option<u64> {
     Some(dir_size_recursive(git_dir) / 1024)
 }
 

@@ -1,4 +1,4 @@
-use crate::{art::{self, Logo}, scanner::ScanResult};
+use crate::{art::{self, Logo}, frame::{frame_lines, EDGES}, scanner::ScanResult};
 use owo_colors::OwoColorize;
 
 // Side-by-side layout needs at least this many columns to look good
@@ -8,7 +8,7 @@ const MIN_COLS_FOR_LOGO: usize = 90;
 const GAP: usize = 3;
 
 /// Column where the values start
-const LABEL_W: usize = 26;
+const LABEL_W: usize = 22;
 
 #[derive(Clone, Copy)]
 pub struct RenderOpts {
@@ -19,21 +19,27 @@ pub struct RenderOpts {
 }
 
 impl RenderOpts {
-    fn shows_logo(&self) -> bool {
+    pub(crate) fn shows_logo(&self) -> bool {
         !self.minimal && self.width >= MIN_COLS_FOR_LOGO
+    }
+
+    /// Columns left next to the logo, or all of them without one.
+    pub(crate) fn text_width(&self, logo: &Logo) -> usize {
+        if self.shows_logo() { self.width - logo.width() - GAP } else { self.width }
     }
 
     /// Columns left for a value next to its label.
     fn value_width(&self, logo: &Logo) -> usize {
-        let used = if self.shows_logo() { logo.width() + GAP } else { 0 };
-        self.width.saturating_sub(used + LABEL_W)
+        // The frame takes some columns, but the indent in front of the label goes
+        let frame = if self.shows_logo() { EDGES - 2 } else { 0 };
+        self.text_width(logo).saturating_sub(frame + LABEL_W)
     }
 }
 
 pub fn render(result: &ScanResult, opts: &RenderOpts) -> String {
     let logo = &art::LOGO_DEFAULT;
     let info = build_info_lines(result, opts.color, opts.value_width(logo));
-    render_with_logo(logo, &info, opts)
+    render_with_logo(logo, &frame_lines(info, logo, opts), opts)
 }
 
 /// Shared side-by-side (or minimal) renderer used by both the full and focused display paths.
@@ -62,7 +68,7 @@ pub(crate) fn render_with_logo(logo: &Logo, info: &[String], opts: &RenderOpts) 
 }
 
 /// Cut a line to `width` visible columns. Colour codes take no space.
-fn fit(line: &str, width: usize) -> String {
+pub(crate) fn fit(line: &str, width: usize) -> String {
     let mut out     = String::with_capacity(line.len());
     let mut visible = 0;
     let mut chars   = line.chars();
@@ -87,7 +93,7 @@ fn fit(line: &str, width: usize) -> String {
     out
 }
 
-fn visible_len(s: &str) -> usize {
+pub(crate) fn visible_len(s: &str) -> usize {
     let mut in_code = false;
     s.chars()
         .filter(|&ch| match (in_code, ch) {
@@ -369,7 +375,7 @@ fn build_info_lines(result: &ScanResult, uc: bool, value_w: usize) -> Vec<String
         v.push(format!(
             "{}{}",
             hdr("Lines of Code", uc, C::White),
-            dim_line(&format!("{:pad$}{}", "", fmt_num(result.loc.total_loc), pad = LABEL_W - 13), uc),
+            dim_line(&format!(" · {}", fmt_num(result.loc.total_loc)), uc),
         ));
         v.push(loc_bar(&result.loc, uc));
         for line in loc_legend(&result.loc, uc) {
@@ -391,7 +397,11 @@ fn build_info_lines(result: &ScanResult, uc: bool, value_w: usize) -> Vec<String
 // ── Colour helpers ────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy)]
-pub(crate) enum C { Blue, Purple, Cyan, Green, White, Red, Orange }
+pub(crate) enum C {
+    Blue, Purple, Cyan, Green, White, Red, Orange,
+    /// The main colour of a logo
+    Logo(u8, u8, u8),
+}
 
 pub(crate) fn hdr(title: &str, uc: bool, c: C) -> String {
     if !uc { return title.to_string(); }
@@ -403,6 +413,7 @@ pub(crate) fn hdr(title: &str, uc: bool, c: C) -> String {
         C::White  => format!("{}", title.white().bold()),
         C::Red    => format!("{}", title.red().bold()),
         C::Orange => format!("{}", title.truecolor(240, 80, 50).bold()),
+        C::Logo(r, g, b) => format!("{}", title.truecolor(r, g, b).bold()),
     }
 }
 
@@ -418,6 +429,7 @@ pub(crate) fn kv(label: &str, value: &str, uc: bool, c: C) -> String {
         C::White  => format!("{}", label.bright_white()),
         C::Red    => format!("{}", label.red()),
         C::Orange => format!("{}", label.truecolor(240, 80, 50)),
+        C::Logo(r, g, b) => format!("{}", label.truecolor(r, g, b)),
     };
     format!("{lbl}{:pad$}{value}", "")
 }
@@ -451,7 +463,7 @@ pub(crate) fn dim_line(s: &str, uc: bool) -> String {
 
 const BAR_W: usize = 42;
 
-fn loc_bar(loc: &crate::loc::LocInfo, uc: bool) -> String {
+pub(crate) fn loc_bar(loc: &crate::loc::LocInfo, uc: bool) -> String {
     let total = loc.total_loc;
     let mut exact: Vec<f64> = loc.categories.iter()
         .map(|c| c.loc as f64 / total as f64 * BAR_W as f64)
@@ -477,7 +489,7 @@ fn loc_bar(loc: &crate::loc::LocInfo, uc: bool) -> String {
     bar
 }
 
-fn loc_legend(loc: &crate::loc::LocInfo, uc: bool) -> Vec<String> {
+pub(crate) fn loc_legend(loc: &crate::loc::LocInfo, uc: bool) -> Vec<String> {
     let total = loc.total_loc;
     const MAX: usize = BAR_W + 4;
     let mut lines = Vec::new();
@@ -532,7 +544,7 @@ pub(crate) fn format_memory(mib: u64) -> String {
     }
 }
 
-fn fmt_num(n: usize) -> String {
+pub(crate) fn fmt_num(n: usize) -> String {
     let s = n.to_string();
     let mut r = String::new();
     for (i, ch) in s.chars().rev().enumerate() {
