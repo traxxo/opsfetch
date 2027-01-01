@@ -297,7 +297,9 @@ fn full_scan_adds_everything_up_without_a_cluster() {
 #[test]
 fn piped_output_is_plain_and_fits() {
     for args in [&[][..], &["k8s"], &["tf"], &["ansible"], &["gha"], &["docker"], &["flux"], &["git"], &["os"], &["pc"], &["repo"]] {
-        let out = text(args);
+        // A source archive lies in no repository, so that view gets its own
+        let dir = if args == ["repo"] { project("piped") } else { PathBuf::from(FIXTURE) };
+        let out = String::from_utf8(opsfetch(&dir, args).stdout).unwrap();
         assert!(!out.contains('\x1b'));
         assert!(out.contains('█'), "no logo for {args:?}");
         assert!(out.contains('╭'), "no frame for {args:?}");
